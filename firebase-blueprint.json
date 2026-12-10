@@ -1,0 +1,268 @@
+{
+  "entities": {
+    "MealRecord": {
+      "title": "MealRecord",
+      "description": "A logged food meal with macro and micronutrient metrics synced per authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the meal owner."
+        },
+        "mealName": {
+          "type": "string",
+          "description": "Short descriptive title of the meal (1-120 chars)."
+        },
+        "calories": {
+          "type": "integer",
+          "description": "Total meal calories in kcal (0-25000)."
+        },
+        "proteinGrams": {
+          "type": "number",
+          "description": "Protein content in grams (0-1000)."
+        },
+        "carbsGrams": {
+          "type": "number",
+          "description": "Carbohydrate content in grams (0-2000)."
+        },
+        "fatsGrams": {
+          "type": "number",
+          "description": "Fat content in grams (0-1000)."
+        },
+        "fiberGrams": {
+          "type": "number",
+          "description": "Dietary fiber content in grams (0-500)."
+        },
+        "sugarGrams": {
+          "type": "number",
+          "description": "Sugar content in grams (0-1000)."
+        },
+        "mealType": {
+          "type": "string",
+          "enum": ["Breakfast", "Lunch", "Dinner", "Snack", "Meal"],
+          "description": "Meal category."
+        },
+        "timestamp": {
+          "type": "integer",
+          "description": "Epoch milliseconds of when the meal was eaten (used for date filtering)."
+        },
+        "localImagePath": {
+          "type": "string",
+          "description": "Optional on-device path to a local meal photo thumbnail (empty string if none)."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Portion breakdown or serving notes."
+        },
+        "aiEstimated": {
+          "type": "boolean",
+          "description": "True if estimated via Firebase AI Logic."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation and update."
+        }
+      },
+      "required": [
+        "userId",
+        "mealName",
+        "calories",
+        "proteinGrams",
+        "carbsGrams",
+        "fatsGrams",
+        "fiberGrams",
+        "sugarGrams",
+        "mealType",
+        "timestamp",
+        "localImagePath",
+        "notes",
+        "aiEstimated",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FavoriteMeal": {
+      "title": "FavoriteMeal",
+      "description": "A user-bookmarked meal template for one-tap re-logging.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "mealName": {
+          "type": "string",
+          "description": "Short descriptive title of the favorite meal (1-120 chars)."
+        },
+        "calories": {
+          "type": "integer",
+          "description": "Calories in kcal (0-25000)."
+        },
+        "proteinGrams": {
+          "type": "number",
+          "description": "Protein in grams (0-1000)."
+        },
+        "carbsGrams": {
+          "type": "number",
+          "description": "Carbs in grams (0-2000)."
+        },
+        "fatsGrams": {
+          "type": "number",
+          "description": "Fats in grams (0-1000)."
+        },
+        "fiberGrams": {
+          "type": "number",
+          "description": "Fiber in grams (0-500)."
+        },
+        "sugarGrams": {
+          "type": "number",
+          "description": "Sugar in grams (0-1000)."
+        },
+        "mealType": {
+          "type": "string",
+          "enum": ["Breakfast", "Lunch", "Dinner", "Snack", "Meal"],
+          "description": "Meal category."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Serving notes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation and update."
+        }
+      },
+      "required": [
+        "userId",
+        "mealName",
+        "calories",
+        "proteinGrams",
+        "carbsGrams",
+        "fatsGrams",
+        "fiberGrams",
+        "sugarGrams",
+        "mealType",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WaterLog": {
+      "title": "WaterLog",
+      "description": "Daily hydration intake total keyed by yyyy-MM-dd.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "Calendar day formatted as yyyy-MM-dd matching document ID."
+        },
+        "amountMl": {
+          "type": "integer",
+          "description": "Total water consumed in milliliters (0-20000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on update."
+        }
+      },
+      "required": [
+        "userId",
+        "dateKey",
+        "amountMl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MacroGoals": {
+      "title": "MacroGoals",
+      "description": "Daily macro and hydration targets for a user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "targetCalories": {
+          "type": "integer",
+          "description": "Daily calorie goal (500-15000)."
+        },
+        "targetProtein": {
+          "type": "number",
+          "description": "Daily protein target in grams (10-800)."
+        },
+        "targetCarbs": {
+          "type": "number",
+          "description": "Daily carb target in grams (0-1500)."
+        },
+        "targetFats": {
+          "type": "number",
+          "description": "Daily fat target in grams (5-600)."
+        },
+        "targetWaterMl": {
+          "type": "integer",
+          "description": "Daily water target in milliliters (250-15000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on update."
+        }
+      },
+      "required": [
+        "userId",
+        "targetCalories",
+        "targetProtein",
+        "targetCarbs",
+        "targetFats",
+        "targetWaterMl",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/meals/{mealId}": {
+      "schema": { "$ref": "#/entities/MealRecord" },
+      "description": "User-scoped logged meals collection."
+    },
+    "/users/{userId}/favorites/{favoriteId}": {
+      "schema": { "$ref": "#/entities/FavoriteMeal" },
+      "description": "User-scoped favorite meal templates for one-tap re-logging."
+    },
+    "/users/{userId}/water/{dateKey}": {
+      "schema": { "$ref": "#/entities/WaterLog" },
+      "description": "User-scoped daily hydration logs keyed by yyyy-MM-dd."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/MacroGoals" },
+      "description": "User-scoped settings collection containing the 'goals' document."
+    }
+  }
+}
