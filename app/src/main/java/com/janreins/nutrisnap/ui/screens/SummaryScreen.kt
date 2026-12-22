@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,7 +61,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.janreins.nutrisnap.data.local.MacroGoalEntity
+import com.janreins.nutrisnap.data.model.MacroGoals
 import com.janreins.nutrisnap.ui.theme.EmeraldContainer
 import com.janreins.nutrisnap.ui.theme.EmeraldDark
 import com.janreins.nutrisnap.ui.theme.EmeraldPrimary
@@ -70,6 +71,7 @@ import com.janreins.nutrisnap.ui.theme.MacroExceededColor
 import com.janreins.nutrisnap.ui.theme.MacroExceededSoft
 import com.janreins.nutrisnap.ui.theme.MacroFatsColor
 import com.janreins.nutrisnap.ui.theme.MacroProteinColor
+import com.janreins.nutrisnap.ui.theme.WaterHydrationColor
 import com.janreins.nutrisnap.ui.viewmodel.DailyCalorieBar
 import com.janreins.nutrisnap.ui.viewmodel.NutriViewModel
 import com.janreins.nutrisnap.ui.viewmodel.SummaryMode
@@ -419,7 +421,7 @@ private fun MetricTile(
 @Composable
 private fun SummaryMacroSection(
     summaryState: SummaryUiState,
-    goals: MacroGoalEntity,
+    goals: MacroGoals,
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -465,7 +467,7 @@ private fun SummaryMacroSection(
             SummaryProgressBar(
                 title = "Protein",
                 average = summaryState.avgProtein,
-                goal = goals.targetProtein,
+                goal = goals.targetProtein.toFloat(),
                 unit = "g",
                 baseColor = MacroProteinColor,
                 icon = Icons.Rounded.FitnessCenter,
@@ -476,7 +478,7 @@ private fun SummaryMacroSection(
             SummaryProgressBar(
                 title = "Carbs",
                 average = summaryState.avgCarbs,
-                goal = goals.targetCarbs,
+                goal = goals.targetCarbs.toFloat(),
                 unit = "g",
                 baseColor = MacroCarbsColor,
                 icon = Icons.Rounded.Grain,
@@ -487,11 +489,23 @@ private fun SummaryMacroSection(
             SummaryProgressBar(
                 title = "Fats",
                 average = summaryState.avgFats,
-                goal = goals.targetFats,
+                goal = goals.targetFats.toFloat(),
                 unit = "g",
                 baseColor = MacroFatsColor,
                 icon = Icons.Rounded.Opacity,
                 testTag = "summary_fats_progress"
+            )
+
+            // Hydration Progress
+            SummaryProgressBar(
+                title = "Hydration",
+                average = summaryState.avgWaterMl.toFloat(),
+                goal = goals.targetWaterMl.toFloat(),
+                unit = "mL",
+                baseColor = WaterHydrationColor,
+                icon = Icons.Rounded.WaterDrop,
+                testTag = "summary_water_progress",
+                alertWhenOver = false
             )
 
             // Micronutrients row (Fiber & Sugar)
@@ -527,9 +541,10 @@ private fun SummaryProgressBar(
     baseColor: Color,
     icon: ImageVector,
     testTag: String,
+    alertWhenOver: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val isOver = average > goal
+    val isOver = alertWhenOver && average > goal
     val rawRatio = average / goal.coerceAtLeast(1f)
     val progress = rawRatio.coerceIn(0f, 1f)
 

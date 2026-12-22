@@ -1,8 +1,11 @@
 package com.janreins.nutrisnap
 
 import android.app.Application
+import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.janreins.nutrisnap.data.local.MealEntity
+import com.janreins.nutrisnap.data.ai.GeminiMealService
+import com.janreins.nutrisnap.data.model.MealRecord
+import com.janreins.nutrisnap.data.model.WaterLog
 import com.janreins.nutrisnap.ui.viewmodel.NutriViewModel
 import com.janreins.nutrisnap.ui.viewmodel.SummaryMode
 import kotlinx.coroutines.Dispatchers
@@ -36,12 +39,16 @@ class SummaryTest {
     fun setup() {
         Dispatchers.setMain(testDispatcher)
         app = ApplicationProvider.getApplicationContext<Application>()
-        app.getSharedPreferences("nutrisnap_user_preferences", Application.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
+        val prefs = app.getSharedPreferences("nutrisnap_user_preferences", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
 
-        viewModel = NutriViewModel(app)
+        viewModel = NutriViewModel(
+            repository = FakeNutriDataSource(),
+            aiService = GeminiMealService(),
+            prefs = prefs,
+            filesDir = app.filesDir,
+            currentUserId = "test-uid"
+        )
     }
 
     @After
@@ -51,7 +58,6 @@ class SummaryTest {
 
     @Test
     fun `getWeekRange calculates Monday to Sunday span`() {
-        // Wednesday, Sep 16, 2026
         val anchorCal = Calendar.getInstance(Locale.US).apply {
             set(2026, Calendar.SEPTEMBER, 16, 14, 30, 0)
         }
@@ -60,12 +66,10 @@ class SummaryTest {
         val startCal = Calendar.getInstance(Locale.US).apply { timeInMillis = start }
         val endCal = Calendar.getInstance(Locale.US).apply { timeInMillis = end }
 
-        // Monday Sep 14, 2026 00:00:00
         assertEquals(Calendar.MONDAY, startCal.get(Calendar.DAY_OF_WEEK))
         assertEquals(14, startCal.get(Calendar.DAY_OF_MONTH))
         assertEquals(0, startCal.get(Calendar.HOUR_OF_DAY))
 
-        // Sunday Sep 20, 2026 23:59:59
         assertEquals(Calendar.SUNDAY, endCal.get(Calendar.DAY_OF_WEEK))
         assertEquals(20, endCal.get(Calendar.DAY_OF_MONTH))
         assertEquals(23, endCal.get(Calendar.HOUR_OF_DAY))
@@ -73,7 +77,6 @@ class SummaryTest {
 
     @Test
     fun `getMonthRange calculates 1st to last day of month`() {
-        // Sep 15, 2026
         val anchorCal = Calendar.getInstance(Locale.US).apply {
             set(2026, Calendar.SEPTEMBER, 15, 10, 0, 0)
         }
@@ -87,82 +90,83 @@ class SummaryTest {
     }
 
     @Test
-    fun `computeSummaryUiState correctly sums macros and averages over period`() {
-        // Wednesday, Sep 16, 2026
+    fun `computeSummaryUiState correctly sums macros hydration and averages over period`() {
         val anchorCal = Calendar.getInstance(Locale.US).apply {
             set(2026, Calendar.SEPTEMBER, 16, 12, 0, 0)
         }
         val (startWeek, _) = NutriViewModel.getWeekRange(anchorCal.timeInMillis)
 
-        // Day 1 (Mon Sep 14): Breakfast + Lunch (total 1000 cals, 60g P, 100g C, 30g F)
-        val m1 = MealEntity(
-            id = 1,
+        val m1 = MealRecord(
+            id = "1",
+            userId = "test-uid",
             mealName = "Oatmeal",
             calories = 400,
-            proteinGrams = 20f,
-            carbsGrams = 60f,
-            fatsGrams = 10f,
-            fiberGrams = 8f,
-            sugarGrams = 5f,
+            proteinGrams = 20.0,
+            carbsGrams = 60.0,
+            fatsGrams = 10.0,
+            fiberGrams = 8.0,
+            sugarGrams = 5.0,
             mealType = "Breakfast",
             timestamp = startWeek + 8 * 3600 * 1000L
         )
-        val m2 = MealEntity(
-            id = 2,
+        val m2 = MealRecord(
+            id = "2",
+            userId = "test-uid",
             mealName = "Chicken Rice",
             calories = 600,
-            proteinGrams = 40f,
-            carbsGrams = 40f,
-            fatsGrams = 20f,
-            fiberGrams = 2f,
-            sugarGrams = 1f,
+            proteinGrams = 40.0,
+            carbsGrams = 40.0,
+            fatsGrams = 20.0,
+            fiberGrams = 2.0,
+            sugarGrams = 1.0,
             mealType = "Lunch",
             timestamp = startWeek + 13 * 3600 * 1000L
         )
-
-        // Day 3 (Wed Sep 16): Dinner (total 700 cals, 50g P, 50g C, 25g F)
-        val m3 = MealEntity(
-            id = 3,
+        val m3 = MealRecord(
+            id = "3",
+            userId = "test-uid",
             mealName = "Salmon Salad",
             calories = 700,
-            proteinGrams = 50f,
-            carbsGrams = 50f,
-            fatsGrams = 25f,
-            fiberGrams = 5f,
-            sugarGrams = 2f,
+            proteinGrams = 50.0,
+            carbsGrams = 50.0,
+            fatsGrams = 25.0,
+            fiberGrams = 5.0,
+            sugarGrams = 2.0,
             mealType = "Dinner",
             timestamp = startWeek + 2 * 24 * 3600 * 1000L + 19 * 3600 * 1000L
         )
+        val waterLogs = listOf(
+            WaterLog(id = "2026-09-14", userId = "test-uid", dateKey = "2026-09-14", amountMl = 2100),
+            WaterLog(id = "2026-09-16", userId = "test-uid", dateKey = "2026-09-16", amountMl = 1400)
+        )
 
-        val meals = listOf(m1, m2, m3)
-
-        val summary = NutriViewModel.computeSummaryUiState(SummaryMode.WEEK, anchorCal.timeInMillis, meals)
+        val summary = NutriViewModel.computeSummaryUiState(
+            SummaryMode.WEEK,
+            anchorCal.timeInMillis,
+            listOf(m1, m2, m3),
+            waterLogs
+        )
 
         assertFalse(summary.isEmpty)
         assertEquals(7, summary.daysInPeriod)
-        assertEquals(2, summary.loggedDaysCount) // Mon and Wed
-
-        // Totals
+        assertEquals(2, summary.loggedDaysCount)
         assertEquals(1700, summary.totalCalories)
         assertEquals(110f, summary.totalProtein, 0.1f)
         assertEquals(150f, summary.totalCarbs, 0.1f)
         assertEquals(55f, summary.totalFats, 0.1f)
-
-        // Daily Averages over 7 days
-        assertEquals(243, summary.avgCalories) // 1700 / 7 = 242.857 -> 243
-        assertEquals(15.71f, summary.avgProtein, 0.1f) // 110 / 7 = 15.71
-
-        // Meal counts
+        assertEquals(243, summary.avgCalories)
+        assertEquals(15.71f, summary.avgProtein, 0.1f)
+        assertEquals(3500, summary.totalWaterMl)
+        assertEquals(500, summary.avgWaterMl)
+        assertEquals(2, summary.waterLoggedDaysCount)
         assertEquals(1, summary.breakfastCount)
         assertEquals(1, summary.lunchCount)
         assertEquals(1, summary.dinnerCount)
         assertEquals(0, summary.snackCount)
-
-        // Daily bars
         assertEquals(7, summary.dailyCalorieBars.size)
-        assertEquals(1000, summary.dailyCalorieBars[0].totalCalories) // Mon
-        assertEquals(0, summary.dailyCalorieBars[1].totalCalories)    // Tue
-        assertEquals(700, summary.dailyCalorieBars[2].totalCalories)  // Wed
+        assertEquals(1000, summary.dailyCalorieBars[0].totalCalories)
+        assertEquals(0, summary.dailyCalorieBars[1].totalCalories)
+        assertEquals(700, summary.dailyCalorieBars[2].totalCalories)
     }
 
     @Test

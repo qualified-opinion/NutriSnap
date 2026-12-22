@@ -1,14 +1,14 @@
-package com.example.data.repository
+package com.janreins.nutrisnap.data.repository
 
 import android.content.Context
-import com.example.R
-import com.example.data.firebase.OperationType
-import com.example.data.firebase.handleFirestoreError
-import com.example.data.model.FavoriteMeal
-import com.example.data.model.MacroGoals
-import com.example.data.model.MealRecord
-import com.example.data.model.MealValidation
-import com.example.data.model.WaterLog
+import com.janreins.nutrisnap.R
+import com.janreins.nutrisnap.data.firebase.OperationType
+import com.janreins.nutrisnap.data.firebase.handleFirestoreError
+import com.janreins.nutrisnap.data.model.FavoriteMeal
+import com.janreins.nutrisnap.data.model.MacroGoals
+import com.janreins.nutrisnap.data.model.MealRecord
+import com.janreins.nutrisnap.data.model.MealValidation
+import com.janreins.nutrisnap.data.model.WaterLog
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -35,10 +35,21 @@ class FirestoreNutriRepository(
     private val auth: FirebaseAuth = Firebase.auth
 ) : NutriDataSource {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        resolveFirestoreInstance(context.applicationContext)
     )
+
+    companion object {
+        private fun resolveFirestoreInstance(context: Context): FirebaseFirestore {
+            val dbId = runCatching {
+                context.getString(R.string.firestore_database_id).trim()
+            }.getOrDefault("")
+            return if (dbId.isBlank() || dbId == "(default)") {
+                FirebaseFirestore.getInstance()
+            } else {
+                FirebaseFirestore.getInstance(dbId)
+            }
+        }
+    }
 
     private fun requireAuthenticatedUid(expectedUid: String): String {
         val currentUid = auth.currentUser?.uid

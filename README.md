@@ -1,46 +1,58 @@
 # NutriSnap 🥑📸
 
-NutriSnap is an Android macro & meal tracking application powered by Gemini AI and Jetpack Compose. It offers real-time nutrition estimation from text descriptions and food photos, customizable daily macro targets, detailed analytics, PIN lock privacy, and local backup/export functionality.
+NutriSnap is an Android macro, hydration, and meal tracking application built with Jetpack Compose, Firebase (Auth, Firestore, Firebase AI Logic), and Gemini 2.5 Flash.
 
 ---
 
 ## Features
 
-- 🤖 **Gemini AI Meal Estimation**: Instant macro estimation (calories, protein, carbs, fats, fiber, sugar, meal type, and confidence notes) powered by Gemini 2.5 Flash via text or photo input.
-- 🥗 **Smart Local Fallback**: Seamless offline heuristics for Asian, Filipino (e.g., Adobo, Sinigang, Silog plates), and Western everyday meals with clear AI vs. local provenance indicators.
-- 📊 **Macro Dashboard & Weekly/Monthly Trends**: Track progress against customizable daily calorie and macronutrient targets.
-- 🔒 **PIN Lock Privacy**: Optional 4-digit PIN lock with background inactivity timeout to keep health data private.
-- 📁 **Data Backup & Restore**: Full JSON backup export and import preview to easily back up or transfer meal logs across devices.
-- 🗄️ **Room Database Storage**: Robust SQLite persistence (`nutrisnap_database` version 2) with offline support.
+- 🤖 **Gemini 2.5 Flash Meal & Photo Analysis**: Estimate calories, protein, carbs, fats, fiber, sugar, and serving sizes from natural language descriptions or plated food photos.
+- 🏷️ **Nutrition Facts Label Scanner**: Snap packaged nutrition labels and scale servings (`0.5x`, `1x`, `1.5x`, `2x`) in one tap.
+- 🥗 **Smart Offline Fallback**: Built-in Filipino, Asian, and Western meal estimator (Adobo, Sinigang, Silog plates, Tinola, Pancit, Grilled Fish, everyday staples) so logging works even offline.
+- 💧 **Daily Hydration Tracker**: Track water intake (`+250 mL`, `+500 mL`, `-250 mL`) against a customizable daily hydration goal.
+- ⭐ **Favorites & Quick Re-Log**: Star meals to save favorites and re-log recent or favorite meals in one tap.
+- 📊 **Macro Dashboard & Week/Month Analytics**: Circular calorie ring, Protein/Carbs/Fats bars, Fiber & Sugar totals, and weekly/monthly charts.
+- ☁️ **Firebase Cloud Sync + Instant Local Mode**: Real-time Firestore sync with Google Sign-In when `google-services.json` is configured, plus an automatic persistent **Local Mode** so you can install and test immediately on any Android phone without setup.
+- 🔒 **PIN Lock Privacy**: Optional 4–6 digit PIN lock with 15-second background auto-lock.
+- 📁 **JSON Backup & Restore**: Export, share, and restore full v2/v3 JSON backups.
 
 ---
 
-## Setup & Gemini API Key Configuration
+## Download & Test Right Now (GitHub Actions APK)
 
-NutriSnap uses the Gradle Secrets plugin to inject the Gemini API key into `BuildConfig.GEMINI_API_KEY`.
+Every push to `main` automatically runs all unit tests and builds an installable **`NutriSnap-debug.apk`** via GitHub Actions (`.github/workflows/build-apk.yml`):
 
-1. Copy `.env.example` to `.env` in the repository root:
+1. Open the **Actions** tab on GitHub and click the latest **Build NutriSnap Android APK** run.
+2. Download the **`NutriSnap-debug-apk`** artifact and unzip it.
+3. Transfer `NutriSnap-debug.apk` to your Android phone and install it.
+4. You can immediately tap **Start Testing in Local Mode** (and optionally paste a free Gemini API key in **Settings > AI Nutrition Engine** for live AI photo/label scanning).
+
+---
+
+## Connecting Your Firebase Project (Cloud Sync & Google Sign-In)
+
+To enable **Google Sign-In**, **Firestore Cloud Sync**, and **Firebase AI Logic** in your APK builds:
+
+1. Create or open a project in the [Firebase Console](https://console.firebase.google.com/).
+2. Add an Android app with package name **`com.janreins.nutrisnap`** (and register your debug/release SHA-1 fingerprint for Google Sign-In).
+3. Enable **Authentication > Sign-in method > Google**, **Cloud Firestore**, and **Firebase AI Logic (Gemini Developer API)**.
+4. Download `google-services.json` from Firebase Project Settings:
+   - **For local builds**: place it at `app/google-services.json` (git-ignored).
+   - **For automatic GitHub Actions APK builds**: go to your GitHub repo **Settings > Secrets and variables > Actions**, create a secret named **`GOOGLE_SERVICES_JSON`** containing the contents of `google-services.json`, and re-run the **Build NutriSnap Android APK** workflow!
+5. Deploy Firestore security rules from `firestore.rules`:
    ```bash
-   cp .env.example .env
+   npx firebase-tools deploy --only firestore:rules
    ```
-2. Open `.env` and insert your Gemini API Key from Google AI Studio:
-   ```env
-   GEMINI_API_KEY=your_actual_gemini_api_key_here
-   ```
-3. Custom API keys can also be saved directly inside the app under **Settings > Custom Gemini API Key** without committing keys to source control.
+
+> **Note:** `app/src/main/res/values/firebase_applet_config.xml` defaults `firestore_database_id` to `(default)`. If you use a custom named Firestore database or reCAPTCHA App Check key, update that file accordingly.
 
 ---
 
-## Build & Run Instructions
+## Local Build & Test Commands
 
-### Prerequisites
-- JDK 17 or JDK 21
-- Android Studio Ladybug (or newer) / Android SDK 36
-
-### Command Line Build
-- **Run Unit & Robolectric Tests**:
+- **Run Unit Tests**:
   ```bash
-  ./gradlew test
+  ./gradlew testDebugUnitTest
   ```
 - **Build Debug APK**:
   ```bash
@@ -50,12 +62,3 @@ NutriSnap uses the Gradle Secrets plugin to inject the Gemini API key into `Buil
   ```bash
   ./gradlew assembleRelease
   ```
-
----
-
-## Architecture & Data Persistence Notes
-
-- **Package**: `com.janreins.nutrisnap`
-- **Application ID**: `com.janreins.nutrisnap`
-- **Database**: Room database `nutrisnap_database` (version 2) stores `meals` and `macro_goals`.
-- **Database Migrations**: Version 1 to Version 2 migration (`MIGRATION_1_2`) adds `fiberGrams`, `sugarGrams`, `mealType`, and `isAiEstimated` columns. Existing local meal logs are preserved across namespace refactoring.

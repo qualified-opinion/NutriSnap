@@ -60,6 +60,7 @@ import com.janreins.nutrisnap.ui.components.DailyMealsFeed
 import com.janreins.nutrisnap.ui.components.MacroDashboard
 import com.janreins.nutrisnap.ui.components.MealInputSection
 import com.janreins.nutrisnap.ui.components.MealReviewDialog
+import com.janreins.nutrisnap.ui.components.WaterIntakeCard
 import com.janreins.nutrisnap.ui.theme.EmeraldContainer
 import com.janreins.nutrisnap.ui.theme.EmeraldDark
 import com.janreins.nutrisnap.ui.theme.EmeraldPrimary
@@ -83,6 +84,9 @@ fun HomeScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val todayMeals by viewModel.todayMeals.collectAsStateWithLifecycle()
     val macroGoals by viewModel.macroGoals.collectAsStateWithLifecycle()
+    val todayWaterMl by viewModel.todayWaterMl.collectAsStateWithLifecycle()
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    val recentMeals by viewModel.recentUniqueMeals.collectAsStateWithLifecycle()
 
     val formattedDateText = remember(uiState.selectedDateMillis) {
         val selectedCal = Calendar.getInstance().apply { timeInMillis = uiState.selectedDateMillis }
@@ -420,22 +424,40 @@ fun HomeScreen(
                 goals = macroGoals
             )
 
-            // Meal Input Section (Describe / Photo Snap / Manual Entry)
+            // Daily Hydration Tracker
+            WaterIntakeCard(
+                consumedMl = todayWaterMl,
+                targetMl = macroGoals.targetWaterMl,
+                onAdjustWater = { delta -> viewModel.adjustWater(delta) }
+            )
+
+            // Meal Input Section (Describe / Scan Plate & Label / Quick Re-Log / Manual)
             MealInputSection(
                 isAnalyzing = uiState.isAnalyzing,
                 analysisStatusText = uiState.analysisStatusText,
+                favorites = favorites,
+                recentMeals = recentMeals,
                 onAnalyzeText = { text -> viewModel.analyzeTextMeal(text) },
-                onAnalyzePhoto = { bitmap, prompt -> viewModel.analyzePhotoMeal(bitmap, prompt) },
+                onAnalyzePhoto = { bitmap, prompt, scanMode ->
+                    viewModel.analyzePhotoMeal(bitmap, prompt, scanMode)
+                },
+                onQuickReLog = { name, cals, p, c, f, fib, sug, type, notes ->
+                    viewModel.quickReLogMeal(name, cals, p, c, f, fib, sug, type, notes)
+                },
+                onToggleFavoriteMeal = { meal -> viewModel.toggleFavoriteForMeal(meal) },
+                onRemoveFavorite = { fav -> viewModel.removeFavorite(fav) },
                 onLogManually = { name, cals, p, c, f, fib, sug, type, notes ->
                     viewModel.logMealManually(name, cals, p, c, f, fib, sug, type, notes)
                 }
             )
 
-            // Daily Meals Feed (List of logged meals, edit triggers, and deletion)
+            // Daily Meals Feed (List of logged meals, favorite star, edit triggers, and deletion)
             DailyMealsFeed(
                 meals = todayMeals,
+                favorites = favorites,
                 onEditMeal = { meal -> viewModel.openEditMeal(meal) },
-                onDeleteMeal = { mealId -> viewModel.deleteMeal(mealId) }
+                onDeleteMeal = { meal -> viewModel.deleteMeal(meal) },
+                onToggleFavorite = { meal -> viewModel.toggleFavoriteForMeal(meal) }
             )
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -446,8 +468,8 @@ fun HomeScreen(
     if (uiState.reviewState != null) {
         MealReviewDialog(
             reviewState = uiState.reviewState!!,
-            onSave = { name, cals, p, c, f, fib, sug, type, notes ->
-                viewModel.saveReviewedMeal(name, cals, p, c, f, fib, sug, type, notes)
+            onSave = { name, cals, p, c, f, fib, sug, type, notes, saveToFavorites ->
+                viewModel.saveReviewedMeal(name, cals, p, c, f, fib, sug, type, notes, saveToFavorites)
             },
             onDismiss = { viewModel.dismissReview() }
         )

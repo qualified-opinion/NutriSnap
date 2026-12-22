@@ -1,12 +1,12 @@
 package com.janreins.nutrisnap.ui.components
 
-import android.graphics.BitmapFactory
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,7 +21,8 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Fastfood
 import androidx.compose.material.icons.rounded.Restaurant
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,13 +40,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.janreins.nutrisnap.data.local.MealEntity
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.janreins.nutrisnap.data.model.FavoriteMeal
+import com.janreins.nutrisnap.data.model.MealRecord
 import com.janreins.nutrisnap.ui.theme.EmeraldContainer
 import com.janreins.nutrisnap.ui.theme.EmeraldDark
 import com.janreins.nutrisnap.ui.theme.EmeraldPrimary
@@ -62,12 +68,14 @@ import kotlin.math.roundToInt
 
 @Composable
 fun DailyMealsFeed(
-    meals: List<MealEntity>,
-    onEditMeal: (MealEntity) -> Unit,
-    onDeleteMeal: (Long) -> Unit,
+    meals: List<MealRecord>,
+    favorites: List<FavoriteMeal>,
+    onEditMeal: (MealRecord) -> Unit,
+    onDeleteMeal: (MealRecord) -> Unit,
+    onToggleFavorite: (MealRecord) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var mealToDelete by remember { mutableStateOf<MealEntity?>(null) }
+    var mealToDelete by remember { mutableStateOf<MealRecord?>(null) }
 
     Column(
         modifier = modifier
@@ -118,7 +126,6 @@ fun DailyMealsFeed(
         }
 
         if (meals.isEmpty()) {
-            // Empty State
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -161,20 +168,24 @@ fun DailyMealsFeed(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Text(
-                        text = "Type what you ate or snap a food photo above to estimate your macros!",
+                        text = "Describe your meal, scan a food photo or nutrition label, or tap Quick above to log!",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        textAlign = TextAlign.Center
                     )
                 }
             }
         } else {
-            // List of meals
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 meals.forEach { meal ->
+                    val isFav = favorites.any {
+                        it.mealName.equals(meal.mealName, ignoreCase = true) && it.calories == meal.calories
+                    }
                     MealItemCard(
                         meal = meal,
+                        isFavorite = isFav,
                         onClick = { onEditMeal(meal) },
+                        onToggleFavorite = { onToggleFavorite(meal) },
                         onDeleteClick = { mealToDelete = meal }
                     )
                 }
@@ -182,16 +193,15 @@ fun DailyMealsFeed(
         }
     }
 
-    // Confirmation dialog before deleting
     if (mealToDelete != null) {
         AlertDialog(
             onDismissRequest = { mealToDelete = null },
             title = { Text("Delete Meal Entry?", fontWeight = FontWeight.Bold) },
-            text = { Text("Are you sure you want to remove \"${mealToDelete?.mealName}\"? This will update your daily macro totals and clean up associated image files.") },
+            text = { Text("Are you sure you want to remove \"${mealToDelete?.mealName}\" from your daily log?") },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        mealToDelete?.let { onDeleteMeal(it.id) }
+                        mealToDelete?.let { onDeleteMeal(it) }
                         mealToDelete = null
                     }
                 ) {
@@ -207,15 +217,22 @@ fun DailyMealsFeed(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MealItemCard(
-    meal: MealEntity,
+    meal: MealRecord,
+    isFavorite: Boolean,
     onClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
+    val context = LocalContext.current
     val timeFormatted = remember(meal.timestamp) {
         val sdf = SimpleDateFormat("h:mm a", Locale.getDefault())
         sdf.format(Date(meal.timestamp))
+    }
+    val photoFile = remember(meal.localImagePath) {
+        meal.localImagePath.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
     }
 
     Card(
@@ -228,21 +245,24 @@ private fun MealItemCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.5.dp)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Thumbnail if photo exists, else food icon
-            if (!meal.imageUriOrBase64.isNullOrBlank() && File(meal.imageUriOrBase64).exists()) {
-                val bitmap = remember(meal.imageUriOrBase64) {
-                    BitmapFactory.decodeFile(meal.imageUriOrBase64)
-                }
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (photoFile != null) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(photoFile)
+                            .crossfade(true)
+                            .size(160)
+                            .build(),
                         contentDescription = "Meal photo thumbnail",
                         modifier = Modifier
                             .size(56.dp)
@@ -252,37 +272,36 @@ private fun MealItemCard(
                 } else {
                     FallbackMealIcon()
                 }
-            } else {
-                FallbackMealIcon()
-            }
 
-            // Meal Details & Macro badges
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = meal.mealName,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = timeFormatted,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 8.dp)
                         )
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (meal.mealType.isNotBlank() && meal.mealType != "Meal") {
                             Box(
@@ -299,42 +318,68 @@ private fun MealItemCard(
                                 )
                             }
                         }
+                        if (meal.aiEstimated) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(EmeraldContainer)
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = EmeraldDark,
+                                    modifier = Modifier.size(10.dp)
+                                )
+                                Text(
+                                    text = "AI",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = EmeraldDark
+                                )
+                            }
+                        }
+                    }
+
+                    if (meal.notes.isNotBlank()) {
                         Text(
-                            text = timeFormatted,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = meal.notes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
+            }
 
-                // Macro pill badges
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FlowRow(
+                    modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    // Calories badge
                     MacroPill(
                         label = "${meal.calories} kcal",
                         color = MacroCaloriesColor,
                         bgColor = MacroCaloriesColor.copy(alpha = 0.15f)
                     )
-
-                    // Protein
                     MacroPill(
                         label = "${meal.proteinGrams.roundToInt()}g P",
                         color = MacroProteinColor,
                         bgColor = MacroProteinColor.copy(alpha = 0.15f)
                     )
-
-                    // Carbs
                     MacroPill(
                         label = "${meal.carbsGrams.roundToInt()}g C",
                         color = MacroCarbsColor,
                         bgColor = MacroCarbsColor.copy(alpha = 0.15f)
                     )
-
-                    // Fats
                     MacroPill(
                         label = "${meal.fatsGrams.roundToInt()}g F",
                         color = MacroFatsColor,
@@ -342,44 +387,46 @@ private fun MealItemCard(
                     )
                 }
 
-                if (meal.notes.isNotBlank()) {
-                    Text(
-                        text = meal.notes,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            // Actions: Edit and Delete
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onClick,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .testTag("edit_meal_button_${meal.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = "Edit meal",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onDeleteClick,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .testTag("delete_meal_button_${meal.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = "Delete meal",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.size(18.dp)
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("favorite_meal_button_${meal.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                            contentDescription = if (isFavorite) "Remove from favorites" else "Save to favorites",
+                            tint = if (isFavorite) MacroFatsColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onClick,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("edit_meal_button_${meal.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = "Edit meal",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onDeleteClick,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("delete_meal_button_${meal.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = "Delete meal",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }

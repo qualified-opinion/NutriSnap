@@ -5,7 +5,6 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
@@ -33,13 +33,13 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,8 +70,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.janreins.nutrisnap.ui.auth.signOutFromGoogle
 import com.janreins.nutrisnap.ui.theme.EmeraldContainer
 import com.janreins.nutrisnap.ui.theme.EmeraldDark
 import com.janreins.nutrisnap.ui.theme.EmeraldPrimary
@@ -89,17 +94,19 @@ fun SettingsScreen(
     viewModel: NutriViewModel,
     onNavigateBack: () -> Unit,
     onNavigateToLock: () -> Unit = {},
+    onSwitchToGoogleSignIn: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val savedApiKey by viewModel.customApiKey.collectAsStateWithLifecycle()
 
-    var apiKeyInput by remember(uiState.customApiKey) { mutableStateOf(uiState.customApiKey ?: "") }
-    var showApiKeySection by remember { mutableStateOf(false) }
     var activePinMode by remember { mutableStateOf<LockMode?>(null) }
+    var showSignOutConfirm by remember { mutableStateOf(false) }
+    var apiKeyInput by remember(savedApiKey) { mutableStateOf(savedApiKey) }
 
-    // Export launcher
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri: Uri? ->
@@ -108,7 +115,6 @@ fun SettingsScreen(
         }
     }
 
-    // Import launcher
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -143,13 +149,13 @@ fun SettingsScreen(
                         }
                         Column {
                             Text(
-                                text = "Settings & Backup",
+                                text = "Settings & Sync",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Theme preferences & data management",
+                                text = "Account, security, theme & backup",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -180,7 +186,148 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // 1. Security & App Lock Section
+            // 1. Account & Cloud Sync Section
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("account_sync_card"),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AccountCircle,
+                                contentDescription = null,
+                                tint = EmeraldPrimary,
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = uiState.userDisplayName.ifBlank {
+                                        if (uiState.isCloudSynced) "Google Account" else "Local Device Mode"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (uiState.userEmail.isNotBlank()) {
+                                    Text(
+                                        text = uiState.userEmail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(EmeraldContainer)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudDone,
+                                    contentDescription = null,
+                                    tint = EmeraldDark,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (uiState.isCloudSynced) "Cloud Synced" else "On-Device",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = EmeraldDark
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = if (uiState.isCloudSynced) {
+                            "Your meals, favorites, daily water intake, and macro goals sync automatically to your private Firebase account."
+                        } else if (uiState.isFirebaseConfigured) {
+                            "Currently storing meals and goals locally on this device. Sign in with Google anytime to enable real-time Firestore cloud sync."
+                        } else {
+                            "Storing meals, hydration, favorites, and goals locally on this device. Add app/google-services.json and rebuild to enable Google Sign-In & Firestore cloud sync."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (uiState.isCloudSynced) {
+                        OutlinedButton(
+                            onClick = { showSignOutConfirm = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("sign_out_button"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = null,
+                                tint = MacroExceededColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Sign Out",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MacroExceededColor
+                            )
+                        }
+                    } else if (uiState.isFirebaseConfigured) {
+                        Button(
+                            onClick = onSwitchToGoogleSignIn,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("switch_to_google_sign_in_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldPrimary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDone,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Sign In with Google for Cloud Sync",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Security & App Lock Section
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -243,7 +390,7 @@ fun SettingsScreen(
                             onClick = { activePinMode = LockMode.SETUP },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(44.dp)
+                                .height(48.dp)
                                 .testTag("enable_pin_button"),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -276,7 +423,7 @@ fun SettingsScreen(
                                     },
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(44.dp)
+                                        .height(48.dp)
                                         .testTag("lock_app_now_button"),
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
@@ -301,7 +448,7 @@ fun SettingsScreen(
                                     onClick = { activePinMode = LockMode.CHANGE },
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(44.dp)
+                                        .height(48.dp)
                                         .testTag("change_pin_button"),
                                     shape = RoundedCornerShape(12.dp)
                                 ) {
@@ -317,7 +464,7 @@ fun SettingsScreen(
                                 onClick = { activePinMode = LockMode.REMOVE },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(40.dp)
+                                    .height(44.dp)
                                     .testTag("remove_pin_button"),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
@@ -332,7 +479,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Theme Toggle Section
+            // 3. Appearance Section
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -369,7 +516,6 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Light Mode Button
                         ThemeOptionCard(
                             title = "Light Mode",
                             icon = Icons.Default.LightMode,
@@ -377,8 +523,6 @@ fun SettingsScreen(
                             onClick = { viewModel.setDarkMode(false) },
                             modifier = Modifier.weight(1f)
                         )
-
-                        // Dark Mode Button
                         ThemeOptionCard(
                             title = "Dark Mode",
                             icon = Icons.Default.DarkMode,
@@ -390,7 +534,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Data Backup & Restore Section
+            // 4. Data Backup & Restore Section
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -416,7 +560,7 @@ fun SettingsScreen(
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = "Data Backup & Restore",
+                            text = "JSON Backup & Restore",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -424,7 +568,7 @@ fun SettingsScreen(
                     }
 
                     Text(
-                        text = "Export your meals & macro targets as a JSON file to save to your device or restore anytime.",
+                        text = "Export your cloud meals & macro targets as a portable JSON file or restore a previous backup.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -433,7 +577,6 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Export Data
                         Button(
                             onClick = {
                                 val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
@@ -442,7 +585,7 @@ fun SettingsScreen(
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp)
+                                .height(48.dp)
                                 .testTag("export_backup_button"),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -463,14 +606,11 @@ fun SettingsScreen(
                             )
                         }
 
-                        // Import Data
                         OutlinedButton(
-                            onClick = {
-                                importLauncher.launch("*/*")
-                            },
+                            onClick = { importLauncher.launch("*/*") },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp)
+                                .height(48.dp)
                                 .testTag("import_backup_button"),
                             shape = RoundedCornerShape(12.dp)
                         ) {
@@ -488,22 +628,29 @@ fun SettingsScreen(
                         }
                     }
 
-                    // Share Backup Quick Action
                     OutlinedButton(
                         onClick = {
                             coroutineScope.launch {
-                                val json = viewModel.generateBackupJsonString()
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/json"
-                                    putExtra(Intent.EXTRA_SUBJECT, "NutriSnap Data Backup")
-                                    putExtra(Intent.EXTRA_TEXT, json)
+                                try {
+                                    val json = viewModel.generateBackupJsonString()
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "application/json"
+                                        putExtra(Intent.EXTRA_SUBJECT, "NutriSnap Data Backup")
+                                        putExtra(Intent.EXTRA_TEXT, json)
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share NutriSnap Backup"))
+                                } catch (e: Exception) {
+                                    Toast.makeText(
+                                        context,
+                                        "Failed to export backup: ${e.localizedMessage}",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
-                                context.startActivity(Intent.createChooser(shareIntent, "Share NutriSnap Backup"))
                             }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(40.dp),
+                            .height(44.dp),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(
@@ -522,7 +669,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Gemini AI Configuration Section
+            // 5. Gemini AI Nutrition Engine Section
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -530,11 +677,16 @@ fun SettingsScreen(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                 )
             ) {
+                val aiBadgeLabel = when {
+                    uiState.hasCustomApiKey -> "Custom API Key"
+                    uiState.isFirebaseConfigured -> "Firebase AI Logic"
+                    else -> "Offline Smart Est."
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -552,7 +704,7 @@ fun SettingsScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "AI Model Status",
+                                text = "AI Nutrition Engine",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -566,7 +718,7 @@ fun SettingsScreen(
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "Gemini 2.5 Flash",
+                                text = aiBadgeLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = EmeraldDark
@@ -575,75 +727,116 @@ fun SettingsScreen(
                     }
 
                     Text(
-                        text = "Connected via Google AI Studio server-side key for multimodal food recognition and macro estimation.",
+                        text = when {
+                            uiState.hasCustomApiKey ->
+                                "Using your personal Gemini 2.5 Flash API key for live meal & Nutrition Facts label analysis, with automatic offline fallback."
+                            uiState.isFirebaseConfigured ->
+                                "Powered by Firebase AI Logic (Gemini 2.5 Flash) with automatic offline fallback. You can optionally enter a personal Gemini API key below."
+                            else ->
+                                "Smart offline meal estimation is active. Paste a free Gemini API key from Google AI Studio below (or add google-services.json) to enable live photo & Nutrition Facts label AI."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    TextButton(
-                        onClick = { showApiKeySection = !showApiKeySection },
-                        modifier = Modifier.align(Alignment.Start)
-                    ) {
-                        Text(
-                            text = if (showApiKeySection) "Hide Custom API Key Setup" else "Configure Custom Gemini API Key (Optional)",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = EmeraldPrimary
+                    OutlinedTextField(
+                        value = apiKeyInput,
+                        onValueChange = { apiKeyInput = it },
+                        label = { Text("Optional Gemini API Key") },
+                        placeholder = { Text("AIza...") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_api_key_input"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = EmeraldPrimary,
+                            unfocusedBorderColor = Slate300
                         )
-                    }
+                    )
 
-                    AnimatedVisibility(visible = showApiKeySection) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = apiKeyInput,
-                                onValueChange = { apiKeyInput = it },
-                                label = { Text("Custom Gemini API Key") },
-                                placeholder = { Text("AIzaSy...") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = EmeraldPrimary,
-                                    unfocusedBorderColor = Slate300
-                                )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = { viewModel.saveCustomApiKey(apiKeyInput) },
+                            enabled = apiKeyInput.trim() != savedApiKey,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .testTag("save_api_key_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldPrimary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
                             )
+                        ) {
+                            Text(
+                                text = "Save Key",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        if (uiState.hasCustomApiKey) {
+                            OutlinedButton(
+                                onClick = {
+                                    apiKeyInput = ""
+                                    viewModel.clearCustomApiKey()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("clear_api_key_button"),
+                                shape = RoundedCornerShape(12.dp)
                             ) {
-                                if (uiState.customApiKey != null) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            viewModel.setCustomApiKey(null)
-                                            apiKeyInput = ""
-                                            Toast.makeText(context, "Custom key removed", Toast.LENGTH_SHORT).show()
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Text("Clear")
-                                    }
-                                }
-
-                                Button(
-                                    onClick = {
-                                        viewModel.setCustomApiKey(apiKeyInput)
-                                        Toast.makeText(context, "API Key saved", Toast.LENGTH_SHORT).show()
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = EmeraldPrimary
-                                    )
-                                ) {
-                                    Text("Save Key")
-                                }
+                                Text(
+                                    text = "Clear Key",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MacroExceededColor
+                                )
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    // Sign-out Confirmation Dialog
+    if (showSignOutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showSignOutConfirm = false },
+            title = { Text("Sign Out of NutriSnap?", fontWeight = FontWeight.Bold) },
+            text = { Text("Your meals and targets stay safely saved in your Google account and will sync right back when you sign in again.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSignOutConfirm = false
+                        signOutFromGoogle(
+                            credentialManager = credentialManager,
+                            scope = coroutineScope
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MacroExceededColor,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("confirm_sign_out_button")
+                ) {
+                    Text("Sign Out", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     // PIN Setup / Change / Remove Dialog Overlay
@@ -682,9 +875,9 @@ fun SettingsScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("This will replace your current data with the backup containing:")
+                    Text("This will replace your cloud meals and targets with the backup containing:")
                     Text(
-                        text = "• ${importPreview.mealsCount} saved meals\n• Target ${importPreview.goals.targetCalories} kcal & macro goals",
+                        text = "• ${importPreview.mealsCount} saved meals\n• Target ${importPreview.goals.targetCalories} kcal & ${importPreview.goals.targetWaterMl} mL water",
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )

@@ -1,9 +1,9 @@
-package com.example.data.repository
+package com.janreins.nutrisnap.data.repository
 
-import com.example.data.model.FavoriteMeal
-import com.example.data.model.MacroGoals
-import com.example.data.model.MealRecord
-import com.example.data.model.WaterLog
+import com.janreins.nutrisnap.data.model.FavoriteMeal
+import com.janreins.nutrisnap.data.model.MacroGoals
+import com.janreins.nutrisnap.data.model.MealRecord
+import com.janreins.nutrisnap.data.model.WaterLog
 import kotlinx.coroutines.flow.Flow
 
 /**

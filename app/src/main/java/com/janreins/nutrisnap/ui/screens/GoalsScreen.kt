@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Opacity
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,6 +54,7 @@ import com.janreins.nutrisnap.ui.theme.MacroCaloriesColor
 import com.janreins.nutrisnap.ui.theme.MacroCarbsColor
 import com.janreins.nutrisnap.ui.theme.MacroFatsColor
 import com.janreins.nutrisnap.ui.theme.MacroProteinColor
+import com.janreins.nutrisnap.ui.theme.WaterHydrationColor
 import com.janreins.nutrisnap.ui.viewmodel.NutriViewModel
 import kotlin.math.roundToInt
 
@@ -69,6 +71,7 @@ fun GoalsScreen(
     var proteinText by remember(macroGoals) { mutableStateOf(macroGoals.targetProtein.roundToInt().toString()) }
     var carbsText by remember(macroGoals) { mutableStateOf(macroGoals.targetCarbs.roundToInt().toString()) }
     var fatsText by remember(macroGoals) { mutableStateOf(macroGoals.targetFats.roundToInt().toString()) }
+    var waterText by remember(macroGoals) { mutableStateOf(macroGoals.targetWaterMl.toString()) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -146,6 +149,7 @@ fun GoalsScreen(
                             proteinText = "150"
                             carbsText = "200"
                             fatsText = "65"
+                            waterText = "2500"
                         },
                         label = { Text("Balanced 2000") },
                         colors = FilterChipDefaults.filterChipColors()
@@ -158,6 +162,7 @@ fun GoalsScreen(
                             proteinText = "190"
                             carbsText = "210"
                             fatsText = "60"
+                            waterText = "3000"
                         },
                         label = { Text("High Protein 2200") },
                         colors = FilterChipDefaults.filterChipColors()
@@ -170,6 +175,7 @@ fun GoalsScreen(
                             proteinText = "140"
                             carbsText = "50"
                             fatsText = "115"
+                            waterText = "2750"
                         },
                         label = { Text("Low Carb 1800") },
                         colors = FilterChipDefaults.filterChipColors()
@@ -182,6 +188,7 @@ fun GoalsScreen(
                             proteinText = "160"
                             carbsText = "140"
                             fatsText = "50"
+                            waterText = "2500"
                         },
                         label = { Text("Cut / Loss 1650") },
                         colors = FilterChipDefaults.filterChipColors()
@@ -296,6 +303,34 @@ fun GoalsScreen(
                         )
                     )
                 }
+                // Daily Water Target (mL)
+                OutlinedTextField(
+                    value = waterText,
+                    onValueChange = { waterText = it.filter { c -> c.isDigit() } },
+                    label = { Text("Daily Water Target (mL)") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.WaterDrop,
+                            contentDescription = null,
+                            tint = WaterHydrationColor
+                        )
+                    },
+                    supportingText = {
+                        val ml = waterText.toIntOrNull() ?: macroGoals.targetWaterMl
+                        Text("Approx. ${(ml / 250.0).roundToInt()} glasses (250 mL each)")
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("target_water_input"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = WaterHydrationColor,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f),
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                    )
+                )
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -318,10 +353,11 @@ fun GoalsScreen(
                 Button(
                     onClick = {
                         val cal = caloriesText.toIntOrNull() ?: macroGoals.targetCalories
-                        val p = proteinText.toFloatOrNull() ?: macroGoals.targetProtein
-                        val c = carbsText.toFloatOrNull() ?: macroGoals.targetCarbs
-                        val f = fatsText.toFloatOrNull() ?: macroGoals.targetFats
-                        viewModel.updateGoals(cal, p, c, f)
+                        val p = proteinText.toDoubleOrNull() ?: macroGoals.targetProtein
+                        val c = carbsText.toDoubleOrNull() ?: macroGoals.targetCarbs
+                        val f = fatsText.toDoubleOrNull() ?: macroGoals.targetFats
+                        val water = waterText.toIntOrNull() ?: macroGoals.targetWaterMl
+                        viewModel.updateGoals(cal, p, c, f, water)
                         onNavigateBack()
                     },
                     modifier = Modifier

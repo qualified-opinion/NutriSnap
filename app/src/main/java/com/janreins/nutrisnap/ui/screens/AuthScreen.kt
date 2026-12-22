@@ -1,4 +1,4 @@
-package com.example.ui.screens
+package com.janreins.nutrisnap.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.RestaurantMenu
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Button
@@ -30,6 +31,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,39 +53,49 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
-import com.example.ui.auth.attemptAutoSignIn
-import com.example.ui.auth.onGoogleSignInClicked
-import com.example.ui.theme.EmeraldContainer
-import com.example.ui.theme.EmeraldDark
-import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.MacroExceededColor
-import com.example.ui.theme.MacroExceededSoft
-import com.example.ui.theme.WaterHydrationColor
+import com.janreins.nutrisnap.ui.auth.attemptAutoSignIn
+import com.janreins.nutrisnap.ui.auth.onGoogleSignInClicked
+import com.janreins.nutrisnap.ui.auth.resolveDefaultWebClientId
+import com.janreins.nutrisnap.ui.theme.EmeraldContainer
+import com.janreins.nutrisnap.ui.theme.EmeraldDark
+import com.janreins.nutrisnap.ui.theme.EmeraldPrimary
+import com.janreins.nutrisnap.ui.theme.MacroExceededColor
+import com.janreins.nutrisnap.ui.theme.MacroExceededSoft
+import com.janreins.nutrisnap.ui.theme.WaterHydrationColor
 
 @Composable
 fun AuthScreen(
+    isFirebaseConfigured: Boolean = true,
+    onContinueLocalMode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val hasGoogleSignInClient = remember(context, isFirebaseConfigured) {
+        isFirebaseConfigured && resolveDefaultWebClientId(context) != null
+    }
 
     var isSigningIn by remember { mutableStateOf(false) }
-    var isCheckingSession by remember { mutableStateOf(true) }
+    var isCheckingSession by remember { mutableStateOf(hasGoogleSignInClient) }
     var authError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = {
-                isCheckingSession = false
-            },
-            onUnauthenticated = {
-                isCheckingSession = false
-            },
-            scope = scope
-        )
+    LaunchedEffect(hasGoogleSignInClient) {
+        if (hasGoogleSignInClient) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {
+                    isCheckingSession = false
+                },
+                onUnauthenticated = {
+                    isCheckingSession = false
+                },
+                scope = scope
+            )
+        } else {
+            isCheckingSession = false
+        }
     }
 
     Scaffold(
@@ -103,7 +115,7 @@ fun AuthScreen(
                     .fillMaxWidth()
                     .widthIn(max = 460.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(24.dp)
+                verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
                 // Brand Mark & Hero Headline
                 Column(
@@ -137,7 +149,7 @@ fun AuthScreen(
                     )
 
                     Text(
-                        text = "Effortless AI macro tracking, nutrition label scanning, hydration logs, and real-time cloud sync.",
+                        text = "AI macro tracking, nutrition label scanning, hydration logs, favorites, and cloud sync.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -160,26 +172,26 @@ fun AuthScreen(
                         FeatureRow(
                             icon = Icons.Rounded.AutoAwesome,
                             iconTint = EmeraldPrimary,
-                            title = "Live Gemini AI Meal Analysis",
-                            subtitle = "Describe meals naturally or snap a photo — no API key setup needed."
+                            title = "Gemini AI Meal Analysis",
+                            subtitle = "Describe meals naturally or snap a photo, with smart offline fallback."
                         )
                         FeatureRow(
                             icon = Icons.Rounded.DocumentScanner,
                             iconTint = EmeraldPrimary,
                             title = "Nutrition Facts Label Scanner",
-                            subtitle = "Scan packaged food labels and scale servings in one tap."
+                            subtitle = "Scan packaged food labels and scale servings (0.5x–2x) in one tap."
                         )
                         FeatureRow(
                             icon = Icons.Rounded.WaterDrop,
                             iconTint = WaterHydrationColor,
                             title = "Daily Hydration & Favorites",
-                            subtitle = "Log water intake quickly and re-log favorite meals instantly."
+                            subtitle = "Log water intake quickly and re-log favorite or recent meals instantly."
                         )
                         FeatureRow(
                             icon = Icons.Rounded.CloudDone,
                             iconTint = EmeraldPrimary,
                             title = "Private Cloud Sync",
-                            subtitle = "Your meals, goals, favorites, and water stay synced across devices."
+                            subtitle = "Syncs across devices via Google Sign-In & Firestore when configured."
                         )
                     }
                 }
@@ -204,65 +216,131 @@ fun AuthScreen(
                     }
                 }
 
-                // Primary Google Sign-In CTA
-                Button(
-                    onClick = {
-                        authError = null
-                        isSigningIn = true
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            onAuthSuccess = {
-                                isSigningIn = false
-                            },
-                            onAuthError = { message ->
-                                isSigningIn = false
-                                authError = message
-                            },
-                            onAuthCancelled = {
-                                isSigningIn = false
-                            },
-                            scope = scope
+                if (hasGoogleSignInClient) {
+                    // Primary Google Sign-In CTA
+                    Button(
+                        onClick = {
+                            authError = null
+                            isSigningIn = true
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = credentialManager,
+                                onAuthSuccess = {
+                                    isSigningIn = false
+                                },
+                                onAuthError = { message ->
+                                    isSigningIn = false
+                                    authError = message
+                                },
+                                onAuthCancelled = {
+                                    isSigningIn = false
+                                },
+                                scope = scope
+                            )
+                        },
+                        enabled = !isSigningIn && !isCheckingSession,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("google_sign_in_button"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EmeraldPrimary,
+                            contentColor = Color.White
                         )
-                    },
-                    enabled = !isSigningIn && !isCheckingSession,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("google_sign_in_button"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = EmeraldPrimary,
-                        contentColor = Color.White
+                    ) {
+                        if (isSigningIn || isCheckingSession) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = Color.White,
+                                strokeWidth = 2.5.dp
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = if (isCheckingSession) "Checking session..." else "Signing in...",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        } else {
+                            Text(
+                                text = "Continue with Google",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    // Secondary Local Mode CTA
+                    OutlinedButton(
+                        onClick = onContinueLocalMode,
+                        enabled = !isSigningIn,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("continue_local_mode_button"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhoneAndroid,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Continue Offline (On-Device Mode)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Text(
+                        text = "Sign in with Google for real-time Firestore sync, or test locally right away.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
-                ) {
-                    if (isSigningIn || isCheckingSession) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = Color.White,
-                            strokeWidth = 2.5.dp
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
+                } else {
+                    // Firebase not yet bundled in this build — let user test immediately in Local Mode
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = EmeraldContainer)
+                    ) {
                         Text(
-                            text = if (isCheckingSession) "Checking session..." else "Signing in...",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
+                            text = "Cloud Sync Ready: Add app/google-services.json (or the GOOGLE_SERVICES_JSON GitHub Secret) to activate Google Sign-In & Firestore sync. You can test every feature on-device right now.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = EmeraldDark,
+                            modifier = Modifier.padding(14.dp),
+                            textAlign = TextAlign.Center
                         )
-                    } else {
+                    }
+
+                    Button(
+                        onClick = onContinueLocalMode,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("continue_local_mode_button"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EmeraldPrimary,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhoneAndroid,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "Continue with Google",
+                            text = "Start Testing in Local Mode",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
-
-                Text(
-                    text = "Sign in with Google to securely sync your nutrition log.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
             }
         }
     }

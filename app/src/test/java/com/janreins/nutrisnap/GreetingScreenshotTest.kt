@@ -2,8 +2,8 @@ package com.janreins.nutrisnap
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
-import com.janreins.nutrisnap.data.local.MacroGoalEntity
-import com.janreins.nutrisnap.data.local.MealEntity
+import com.janreins.nutrisnap.data.model.MacroGoals
+import com.janreins.nutrisnap.data.model.MealRecord
 import com.janreins.nutrisnap.ui.components.MacroDashboard
 import com.janreins.nutrisnap.ui.theme.NutriSnapTheme
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
@@ -28,16 +28,24 @@ class GreetingScreenshotTest {
       NutriSnapTheme {
         MacroDashboard(
           meals = listOf(
-            MealEntity(
-              id = 1,
+            MealRecord(
+              id = "meal-1",
+              userId = "test-uid",
               mealName = "Oatmeal with Berries",
               calories = 350,
-              proteinGrams = 12f,
-              carbsGrams = 55f,
-              fatsGrams = 6f
+              proteinGrams = 12.0,
+              carbsGrams = 55.0,
+              fatsGrams = 6.0
             )
           ),
-          goals = MacroGoalEntity(1, 2000, 150f, 200f, 65f)
+          goals = MacroGoals(
+            userId = "test-uid",
+            targetCalories = 2000,
+            targetProtein = 150.0,
+            targetCarbs = 200.0,
+            targetFats = 65.0,
+            targetWaterMl = 2500
+          )
         )
       }
     }

@@ -39,8 +39,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.janreins.nutrisnap.data.local.MacroGoalEntity
-import com.janreins.nutrisnap.data.local.MealEntity
+import com.janreins.nutrisnap.data.model.MacroGoals
+import com.janreins.nutrisnap.data.model.MealRecord
 import com.janreins.nutrisnap.ui.theme.EmeraldContainer
 import com.janreins.nutrisnap.ui.theme.EmeraldDark
 import com.janreins.nutrisnap.ui.theme.EmeraldPrimary
@@ -55,14 +55,16 @@ import kotlin.math.roundToInt
 
 @Composable
 fun MacroDashboard(
-    meals: List<MealEntity>,
-    goals: MacroGoalEntity,
+    meals: List<MealRecord>,
+    goals: MacroGoals,
     modifier: Modifier = Modifier
 ) {
     val totalCalories = meals.sumOf { it.calories }
-    val totalProtein = meals.sumOf { it.proteinGrams.toDouble() }.toFloat()
-    val totalCarbs = meals.sumOf { it.carbsGrams.toDouble() }.toFloat()
-    val totalFats = meals.sumOf { it.fatsGrams.toDouble() }.toFloat()
+    val totalProtein = meals.sumOf { it.proteinGrams }.toFloat()
+    val totalCarbs = meals.sumOf { it.carbsGrams }.toFloat()
+    val totalFats = meals.sumOf { it.fatsGrams }.toFloat()
+    val totalFiber = meals.sumOf { it.fiberGrams }.toFloat()
+    val totalSugar = meals.sumOf { it.sugarGrams }.toFloat()
 
     val calRemaining = goals.targetCalories - totalCalories
     val calOver = totalCalories > goals.targetCalories
@@ -135,7 +137,7 @@ fun MacroDashboard(
                 MacroProgressBar(
                     title = "Protein",
                     consumed = totalProtein,
-                    goal = goals.targetProtein,
+                    goal = goals.targetProtein.toFloat(),
                     unit = "g",
                     baseColor = MacroProteinColor,
                     icon = Icons.Rounded.FitnessCenter,
@@ -145,7 +147,7 @@ fun MacroDashboard(
                 MacroProgressBar(
                     title = "Carbs",
                     consumed = totalCarbs,
-                    goal = goals.targetCarbs,
+                    goal = goals.targetCarbs.toFloat(),
                     unit = "g",
                     baseColor = MacroCarbsColor,
                     icon = Icons.Rounded.Grain,
@@ -155,12 +157,37 @@ fun MacroDashboard(
                 MacroProgressBar(
                     title = "Fats",
                     consumed = totalFats,
-                    goal = goals.targetFats,
+                    goal = goals.targetFats.toFloat(),
                     unit = "g",
                     baseColor = MacroFatsColor,
                     icon = Icons.Rounded.Opacity,
                     testTag = "fats_progress"
                 )
+            }
+
+            if (totalFiber > 0f || totalSugar > 0f) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Fiber: ${totalFiber.roundToInt()}g",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EmeraldDark
+                    )
+                    Text(
+                        text = "Sugar: ${totalSugar.roundToInt()}g",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }

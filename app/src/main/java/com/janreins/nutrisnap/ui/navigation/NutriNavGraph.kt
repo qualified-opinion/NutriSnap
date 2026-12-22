@@ -28,6 +28,7 @@ object NutriDestinations {
 @Composable
 fun NutriNavGraph(
     viewModel: NutriViewModel,
+    onExitLocalMode: () -> Unit = {},
     modifier: Modifier = Modifier,
     navController: NavHostController = rememberNavController()
 ) {
@@ -109,7 +110,8 @@ fun NutriNavGraph(
                         popUpTo(NutriDestinations.HOME_ROUTE)
                         launchSingleTop = true
                     }
-                }
+                },
+                onSwitchToGoogleSignIn = onExitLocalMode
             )
         }
     }

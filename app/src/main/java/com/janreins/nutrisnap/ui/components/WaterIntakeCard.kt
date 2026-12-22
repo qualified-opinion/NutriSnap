@@ -1,4 +1,4 @@
-package com.example.ui.components
+package com.janreins.nutrisnap.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -38,9 +38,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.WaterHydrationColor
-import com.example.ui.theme.WaterHydrationDark
-import com.example.ui.theme.WaterHydrationSoft
+import com.janreins.nutrisnap.ui.theme.WaterHydrationColor
+import com.janreins.nutrisnap.ui.theme.WaterHydrationDark
+import com.janreins.nutrisnap.ui.theme.WaterHydrationSoft
 import kotlin.math.roundToInt
 
 @Composable

@@ -1,4 +1,4 @@
-package com.example.data.firebase
+package com.janreins.nutrisnap.data.firebase
 
 import android.util.Log
 import com.google.firebase.Firebase

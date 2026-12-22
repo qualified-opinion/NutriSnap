@@ -27,6 +27,11 @@ val MacroFatsColor = Color(0xFFD97706)     // Amber / Warm Gold
 val MacroExceededColor = Color(0xFFEF4444) // Vibrant Alert Red
 val MacroExceededSoft = Color(0xFFFEE2E2)  // Soft Red Tint
 
+// Hydration Accent Colors
+val WaterHydrationColor = Color(0xFF0EA5E9)
+val WaterHydrationDark = Color(0xFF0369A1)
+val WaterHydrationSoft = Color(0xFFE0F2FE)
+
 val TextPrimaryDark = Color(0xFF0F172A)
 val TextSecondaryDark = Color(0xFF64748B)
 val TextTertiaryDark = Color(0xFF94A3B8)
