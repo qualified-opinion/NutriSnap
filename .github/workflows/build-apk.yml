@@ -22,8 +22,11 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -44,15 +47,32 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee test-output.log || {
+            echo "=== FAILURE SUMMARY ==="
+            grep -E "(^e: |FAILURE:|FAILED|Exception|Unresolved|Caused by:|> Task .* FAILED)" test-output.log | tail -n 40 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          }
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --stacktrace 2>&1 | tee build-output.log || {
+            echo "=== BUILD FAILURE SUMMARY ==="
+            grep -E "(^e: |FAILURE:|FAILED|Exception|Unresolved|Caused by:|> Task .* FAILED)" build-output.log | tail -n 40 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          }
 
       - name: Prepare APK artifact
         run: |
           mkdir -p build-artifacts
           cp app/build/outputs/apk/debug/app-debug.apk build-artifacts/NutriSnap-debug.apk
+          ls -lh build-artifacts/NutriSnap-debug.apk
 
       - name: Upload NutriSnap Debug APK
         uses: actions/upload-artifact@v4
