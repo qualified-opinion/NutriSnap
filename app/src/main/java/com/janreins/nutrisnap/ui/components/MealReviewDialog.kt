@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,12 +20,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Opacity
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -42,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,7 +55,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.janreins.nutrisnap.ui.theme.EmeraldContainer
@@ -64,8 +64,6 @@ import com.janreins.nutrisnap.ui.theme.MacroCaloriesColor
 import com.janreins.nutrisnap.ui.theme.MacroCarbsColor
 import com.janreins.nutrisnap.ui.theme.MacroFatsColor
 import com.janreins.nutrisnap.ui.theme.MacroProteinColor
-import com.janreins.nutrisnap.ui.theme.Slate200
-import com.janreins.nutrisnap.ui.theme.Slate700
 import com.janreins.nutrisnap.ui.viewmodel.ReviewMealState
 import kotlin.math.roundToInt
 
@@ -75,28 +73,42 @@ fun MealReviewDialog(
     onSave: (
         name: String,
         calories: Int,
-        protein: Float,
-        carbs: Float,
-        fats: Float,
-        fiber: Float,
-        sugar: Float,
+        protein: Double,
+        carbs: Double,
+        fats: Double,
+        fiber: Double,
+        sugar: Double,
         mealType: String,
-        notes: String
+        notes: String,
+        saveToFavorites: Boolean
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var mealName by remember { mutableStateOf(reviewState.mealName) }
-    var mealType by remember { mutableStateOf(reviewState.mealType.ifBlank { "Meal" }) }
-    var caloriesText by remember { mutableStateOf(reviewState.calories.toString()) }
-    var proteinText by remember { mutableStateOf(reviewState.protein.roundToInt().toString()) }
-    var carbsText by remember { mutableStateOf(reviewState.carbs.roundToInt().toString()) }
-    var fatsText by remember { mutableStateOf(reviewState.fats.roundToInt().toString()) }
-    var fiberText by remember { mutableStateOf(if (reviewState.fiber > 0) reviewState.fiber.roundToInt().toString() else "0") }
-    var sugarText by remember { mutableStateOf(if (reviewState.sugar > 0) reviewState.sugar.roundToInt().toString() else "0") }
-    var notesText by remember { mutableStateOf(reviewState.notes) }
+    var mealName by remember(reviewState) { mutableStateOf(reviewState.mealName) }
+    var mealType by remember(reviewState) { mutableStateOf(reviewState.mealType.ifBlank { "Meal" }) }
+    var servingMultiplier by remember(reviewState) { mutableDoubleStateOf(1.0) }
+    var caloriesText by remember(reviewState) { mutableStateOf(reviewState.calories.toString()) }
+    var proteinText by remember(reviewState) { mutableStateOf(reviewState.protein.roundToInt().toString()) }
+    var carbsText by remember(reviewState) { mutableStateOf(reviewState.carbs.roundToInt().toString()) }
+    var fatsText by remember(reviewState) { mutableStateOf(reviewState.fats.roundToInt().toString()) }
+    var fiberText by remember(reviewState) { mutableStateOf(reviewState.fiber.roundToInt().toString()) }
+    var sugarText by remember(reviewState) { mutableStateOf(reviewState.sugar.roundToInt().toString()) }
+    var notesText by remember(reviewState) { mutableStateOf(reviewState.notes) }
+    var saveToFavorites by remember(reviewState) { mutableStateOf(false) }
 
     val isEditingExisting = reviewState.id != null
     val mealTypeOptions = listOf("Breakfast", "Lunch", "Dinner", "Snack")
+    val multiplierOptions = listOf(0.5 to "0.5x", 1.0 to "1x", 1.5 to "1.5x", 2.0 to "2x")
+
+    fun applyMultiplier(factor: Double) {
+        servingMultiplier = factor
+        caloriesText = (reviewState.calories * factor).roundToInt().toString()
+        proteinText = (reviewState.protein * factor).roundToInt().toString()
+        carbsText = (reviewState.carbs * factor).roundToInt().toString()
+        fatsText = (reviewState.fats * factor).roundToInt().toString()
+        fiberText = (reviewState.fiber * factor).roundToInt().toString()
+        sugarText = (reviewState.sugar * factor).roundToInt().toString()
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -115,7 +127,7 @@ fun MealReviewDialog(
                     .fillMaxWidth()
                     .padding(22.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // Header
                 Row(
@@ -135,7 +147,7 @@ fun MealReviewDialog(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = if (reviewState.isAiEstimate) Icons.Rounded.AutoAwesome else Icons.Rounded.Tune,
+                                imageVector = if (reviewState.aiEstimated) Icons.Rounded.AutoAwesome else Icons.Rounded.Tune,
                                 contentDescription = null,
                                 tint = EmeraldPrimary,
                                 modifier = Modifier.size(20.dp)
@@ -149,7 +161,7 @@ fun MealReviewDialog(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (reviewState.isAiEstimate) "Estimated with Gemini AI" else "Local estimate / Manual entry",
+                                text = if (reviewState.aiEstimated) "Analyzed with Gemini AI" else "Manual / Logged Entry",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -158,7 +170,7 @@ fun MealReviewDialog(
 
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -168,13 +180,13 @@ fun MealReviewDialog(
                     }
                 }
 
-                // AI Provenance Badge Banner
+                // Provenance & Serving Info Banner
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(
-                            if (reviewState.isAiEstimate) EmeraldContainer.copy(alpha = 0.7f)
+                            if (reviewState.aiEstimated) EmeraldContainer.copy(alpha = 0.75f)
                             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                         )
                         .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -184,17 +196,20 @@ fun MealReviewDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = if (reviewState.isAiEstimate) Icons.Rounded.AutoAwesome else Icons.Rounded.Tune,
+                            imageVector = if (reviewState.aiEstimated) Icons.Rounded.AutoAwesome else Icons.Rounded.Tune,
                             contentDescription = null,
-                            tint = if (reviewState.isAiEstimate) EmeraldDark else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (reviewState.aiEstimated) EmeraldDark else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = if (reviewState.isAiEstimate) "AI Nutritional Estimate — You can tweak values before saving"
-                            else "Local/Heuristic Estimate — Please verify portions and macros",
+                            text = if (reviewState.aiEstimated) {
+                                "Base serving: ${reviewState.servingDescription}. Scale portions or edit macros below."
+                            } else {
+                                "Adjust meal details, macros, or category before saving."
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (reviewState.isAiEstimate) EmeraldDark else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (reviewState.aiEstimated) EmeraldDark else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -206,10 +221,41 @@ fun MealReviewDialog(
                         contentDescription = "Logged food photo",
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(160.dp)
+                            .height(150.dp)
                             .clip(RoundedCornerShape(16.dp)),
                         contentScale = ContentScale.Crop
                     )
+                }
+
+                // Serving Multiplier Chips (great for Nutrition Labels and half/double portions)
+                if (!isEditingExisting) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Serving Multiplier:",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            multiplierOptions.forEach { (factor, label) ->
+                                FilterChip(
+                                    selected = servingMultiplier == factor,
+                                    onClick = { applyMultiplier(factor) },
+                                    label = { Text(label, fontWeight = FontWeight.Bold) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = EmeraldContainer,
+                                        selectedLabelColor = EmeraldDark
+                                    ),
+                                    modifier = Modifier.testTag("serving_multiplier_$label")
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Meal Name
@@ -227,7 +273,7 @@ fun MealReviewDialog(
                     )
                 )
 
-                // Meal Category Chips (Breakfast, Lunch, Dinner, Snack)
+                // Meal Category Chips
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Meal Type:",
@@ -278,14 +324,14 @@ fun MealReviewDialog(
                     )
                 )
 
-                // 3 Core Macros (Protein, Carbs, Fats)
+                // Core Macros (Protein, Carbs, Fats)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(
                         value = proteinText,
-                        onValueChange = { proteinText = it.filter { c -> c.isDigit() } },
+                        onValueChange = { proteinText = it.filter { c -> c.isDigit() || c == '.' } },
                         label = { Text("Protein (g)") },
                         leadingIcon = {
                             Icon(
@@ -295,7 +341,7 @@ fun MealReviewDialog(
                                 modifier = Modifier.size(16.dp)
                             )
                         },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("review_protein_input"),
@@ -308,7 +354,7 @@ fun MealReviewDialog(
 
                     OutlinedTextField(
                         value = carbsText,
-                        onValueChange = { carbsText = it.filter { c -> c.isDigit() } },
+                        onValueChange = { carbsText = it.filter { c -> c.isDigit() || c == '.' } },
                         label = { Text("Carbs (g)") },
                         leadingIcon = {
                             Icon(
@@ -318,7 +364,7 @@ fun MealReviewDialog(
                                 modifier = Modifier.size(16.dp)
                             )
                         },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("review_carbs_input"),
@@ -331,7 +377,7 @@ fun MealReviewDialog(
 
                     OutlinedTextField(
                         value = fatsText,
-                        onValueChange = { fatsText = it.filter { c -> c.isDigit() } },
+                        onValueChange = { fatsText = it.filter { c -> c.isDigit() || c == '.' } },
                         label = { Text("Fats (g)") },
                         leadingIcon = {
                             Icon(
@@ -341,7 +387,7 @@ fun MealReviewDialog(
                                 modifier = Modifier.size(16.dp)
                             )
                         },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("review_fats_input"),
@@ -353,31 +399,31 @@ fun MealReviewDialog(
                     )
                 }
 
-                // Optional Fiber & Sugar
+                // Fiber & Sugar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(
                         value = fiberText,
-                        onValueChange = { fiberText = it.filter { c -> c.isDigit() } },
+                        onValueChange = { fiberText = it.filter { c -> c.isDigit() || c == '.' } },
                         label = { Text("Fiber (g)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
                     )
 
                     OutlinedTextField(
                         value = sugarText,
-                        onValueChange = { sugarText = it.filter { c -> c.isDigit() } },
+                        onValueChange = { sugarText = it.filter { c -> c.isDigit() || c == '.' } },
                         label = { Text("Sugar (g)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
                     )
                 }
 
-                // AI Notes & Portion Breakdown
+                // Notes
                 OutlinedTextField(
                     value = notesText,
                     onValueChange = { notesText = it },
@@ -399,7 +445,29 @@ fun MealReviewDialog(
                     maxLines = 4
                 )
 
-                Spacer(modifier = Modifier.height(6.dp))
+                // Save to Favorites Toggle Chip (for quick future 1-tap re-log)
+                if (!isEditingExisting) {
+                    FilterChip(
+                        selected = saveToFavorites,
+                        onClick = { saveToFavorites = !saveToFavorites },
+                        label = { Text("Also save to Favorites for 1-tap re-log", fontWeight = FontWeight.SemiBold) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (saveToFavorites) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                contentDescription = null,
+                                tint = if (saveToFavorites) MacroFatsColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldContainer,
+                            selectedLabelColor = EmeraldDark
+                        ),
+                        modifier = Modifier.testTag("save_to_favorites_chip")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
 
                 // Action Buttons
                 Row(
@@ -419,11 +487,11 @@ fun MealReviewDialog(
                     Button(
                         onClick = {
                             val cals = caloriesText.toIntOrNull() ?: reviewState.calories
-                            val p = proteinText.toFloatOrNull() ?: reviewState.protein
-                            val c = carbsText.toFloatOrNull() ?: reviewState.carbs
-                            val f = fatsText.toFloatOrNull() ?: reviewState.fats
-                            val fib = fiberText.toFloatOrNull() ?: reviewState.fiber
-                            val sug = sugarText.toFloatOrNull() ?: reviewState.sugar
+                            val p = proteinText.toDoubleOrNull() ?: reviewState.protein
+                            val c = carbsText.toDoubleOrNull() ?: reviewState.carbs
+                            val f = fatsText.toDoubleOrNull() ?: reviewState.fats
+                            val fib = fiberText.toDoubleOrNull() ?: reviewState.fiber
+                            val sug = sugarText.toDoubleOrNull() ?: reviewState.sugar
 
                             onSave(
                                 mealName.ifBlank { "Logged Meal" },
@@ -434,7 +502,8 @@ fun MealReviewDialog(
                                 fib,
                                 sug,
                                 mealType,
-                                notesText
+                                notesText,
+                                saveToFavorites
                             )
                         },
                         modifier = Modifier

@@ -1,16 +1,21 @@
 package com.janreins.nutrisnap.ui.viewmodel
 
-import android.app.Application
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.net.Uri
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.janreins.nutrisnap.data.ai.EstimatedMeal
-import com.janreins.nutrisnap.data.local.MacroGoalEntity
-import com.janreins.nutrisnap.data.local.MealEntity
-import com.janreins.nutrisnap.data.local.NutriSnapDatabase
-import com.janreins.nutrisnap.data.repository.NutriRepository
+import com.janreins.nutrisnap.data.ai.GeminiMealService
+import com.janreins.nutrisnap.data.ai.PhotoScanMode
+import com.janreins.nutrisnap.data.model.FavoriteMeal
+import com.janreins.nutrisnap.data.model.MacroGoals
+import com.janreins.nutrisnap.data.model.MealRecord
+import com.janreins.nutrisnap.data.model.MealValidation
+import com.janreins.nutrisnap.data.model.WaterLog
+import com.janreins.nutrisnap.data.repository.NutriDataSource
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -19,8 +24,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -30,68 +37,31 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStreamReader
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
-
-enum class SummaryMode { WEEK, MONTH }
-
-data class DailyCalorieBar(
-    val dayLabel: String,
-    val fullDateFormatted: String,
-    val totalCalories: Int,
-    val isToday: Boolean,
-    val startOfDayMillis: Long
-)
-
-data class SummaryUiState(
-    val mode: SummaryMode = SummaryMode.WEEK,
-    val anchorDateMillis: Long = System.currentTimeMillis(),
-    val periodLabel: String = "",
-    val startDateMillis: Long = 0L,
-    val endDateMillis: Long = 0L,
-    val daysInPeriod: Int = 7,
-    val loggedDaysCount: Int = 0,
-    val totalCalories: Int = 0,
-    val totalProtein: Float = 0f,
-    val totalCarbs: Float = 0f,
-    val totalFats: Float = 0f,
-    val totalFiber: Float = 0f,
-    val totalSugar: Float = 0f,
-    val avgCalories: Int = 0,
-    val avgProtein: Float = 0f,
-    val avgCarbs: Float = 0f,
-    val avgFats: Float = 0f,
-    val avgFiber: Float = 0f,
-    val avgSugar: Float = 0f,
-    val dailyCalorieBars: List<DailyCalorieBar> = emptyList(),
-    val breakfastCount: Int = 0,
-    val lunchCount: Int = 0,
-    val dinnerCount: Int = 0,
-    val snackCount: Int = 0,
-    val isEmpty: Boolean = true
-)
+import java.util.UUID
 
 /**
  * State object representing an active meal review or edit dialog.
- * Holds all macro & micronutrient inputs, meal category, photo data, and provenance.
  */
 data class ReviewMealState(
-    val id: Long? = null, // null for new logs; contains database ID when editing existing entry
+    val id: String? = null,
     val mealName: String,
     val calories: Int,
-    val protein: Float,
-    val carbs: Float,
-    val fats: Float,
-    val fiber: Float = 0f,
-    val sugar: Float = 0f,
-    val mealType: String = "Meal", // Breakfast, Lunch, Dinner, Snack
+    val protein: Double,
+    val carbs: Double,
+    val fats: Double,
+    val fiber: Double = 0.0,
+    val sugar: Double = 0.0,
+    val mealType: String = "Meal",
+    val servingDescription: String = "1 serving",
     val notes: String = "",
     val photoBitmap: Bitmap? = null,
-    val imagePath: String? = null,
-    val isAiEstimate: Boolean = true,
+    val imagePath: String = "",
+    val aiEstimated: Boolean = true,
     val originalTimestamp: Long? = null
 )
 
@@ -100,26 +70,28 @@ data class ReviewMealState(
  */
 data class BackupImportPreview(
     val mealsCount: Int,
-    val meals: List<MealEntity>,
-    val goals: MacroGoalEntity
+    val meals: List<MealRecord>,
+    val goals: MacroGoals
 )
 
 /**
- * Main ViewModel for NutriSnap.
- * Manages daily meal state, macro goals, AI & local heuristic estimation, date navigation,
- * photo disk storage lifecycle, and JSON backup export/import.
+ * Plain ViewModel scoped to the signed-in Google user (keyed by uid).
+ * Orchestrates realtime Firestore streams, live Firebase AI Logic meal/label analysis,
+ * daily hydration, favorites/quick re-logging, insights, JSON backup/restore, and PIN security.
  */
-class NutriViewModel(application: Application) : AndroidViewModel(application) {
+class NutriViewModel(
+    private val repository: NutriDataSource,
+    private val aiService: GeminiMealService,
+    private val prefs: SharedPreferences,
+    private val filesDir: File,
+    val currentUserId: String,
+    val userDisplayName: String = "",
+    val userEmail: String = "",
+    val isCloudSynced: Boolean = false,
+    val isFirebaseConfigured: Boolean = false,
+    private val onThemeChanged: (Boolean) -> Unit = {}
+) : ViewModel() {
 
-    private val prefs = application.getSharedPreferences("nutrisnap_user_preferences", Context.MODE_PRIVATE)
-    private val repository: NutriRepository
-
-    init {
-        val db = NutriSnapDatabase.getDatabase(application)
-        repository = NutriRepository(db.nutriSnapDao())
-    }
-
-    // Individual state flows
     private val _isDarkMode = MutableStateFlow(prefs.getBoolean("dark_theme_enabled", false))
     val isDarkMode: StateFlow<Boolean> = _isDarkMode.asStateFlow()
 
@@ -146,16 +118,15 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
     private val _pendingImport = MutableStateFlow<BackupImportPreview?>(null)
     val pendingImport: StateFlow<BackupImportPreview?> = _pendingImport.asStateFlow()
 
-    private val _customApiKey = MutableStateFlow(prefs.getString("custom_gemini_api_key", null))
-    val customApiKey: StateFlow<String?> = _customApiKey.asStateFlow()
-
     private val _isPinEnabled = MutableStateFlow(prefs.getBoolean("pin_lock_enabled", false))
     val isPinEnabled: StateFlow<Boolean> = _isPinEnabled.asStateFlow()
 
     private val _isUnlocked = MutableStateFlow(!_isPinEnabled.value)
     val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
 
-    // Combined NutriUiState Flow
+    private val _customApiKey = MutableStateFlow(prefs.getString("custom_gemini_api_key", "") ?: "")
+    val customApiKey: StateFlow<String> = _customApiKey.asStateFlow()
+
     val uiState: StateFlow<NutriUiState> = combine(
         _isDarkMode,
         _selectedDateMillis,
@@ -165,10 +136,11 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         _infoMessage,
         _reviewState,
         _pendingImport,
-        _customApiKey,
         _isPinEnabled,
-        _isUnlocked
+        _isUnlocked,
+        _customApiKey
     ) { flows: Array<Any?> ->
+        val apiKey = flows[10] as String
         NutriUiState(
             isDarkMode = flows[0] as Boolean,
             selectedDateMillis = flows[1] as Long,
@@ -178,9 +150,13 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
             infoMessage = flows[5] as? String,
             reviewState = flows[6] as? ReviewMealState,
             pendingImport = flows[7] as? BackupImportPreview,
-            customApiKey = flows[8] as? String,
-            isPinEnabled = flows[9] as Boolean,
-            isUnlocked = flows[10] as Boolean
+            isPinEnabled = flows[8] as Boolean,
+            isUnlocked = flows[9] as Boolean,
+            userDisplayName = userDisplayName,
+            userEmail = userEmail,
+            isCloudSynced = isCloudSynced,
+            isFirebaseConfigured = isFirebaseConfigured,
+            hasCustomApiKey = apiKey.isNotBlank()
         )
     }.stateIn(
         scope = viewModelScope,
@@ -188,21 +164,107 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = NutriUiState(
             isDarkMode = _isDarkMode.value,
             selectedDateMillis = _selectedDateMillis.value,
-            customApiKey = _customApiKey.value,
             isPinEnabled = _isPinEnabled.value,
-            isUnlocked = _isUnlocked.value
+            isUnlocked = _isUnlocked.value,
+            userDisplayName = userDisplayName,
+            userEmail = userEmail,
+            isCloudSynced = isCloudSynced,
+            isFirebaseConfigured = isFirebaseConfigured,
+            hasCustomApiKey = _customApiKey.value.isNotBlank()
         )
     )
 
-    // Macro goals flow
-    val macroGoals: StateFlow<MacroGoalEntity> = repository.getMacroGoals()
+    private fun handleStreamError(error: Throwable, contextLabel: String) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) {
+            throw error
+        }
+        val msg = firestoreError?.localizedMessage
+            ?: error.localizedMessage
+            ?: "Unable to sync $contextLabel"
+        _errorMessage.value = "Cloud sync ($contextLabel): $msg"
+    }
+
+    // Macro & Hydration Goals
+    val macroGoals: StateFlow<MacroGoals> = repository.observeMacroGoals(currentUserId)
+        .catch { error ->
+            handleStreamError(error, "daily goals")
+            emit(MacroGoals(userId = currentUserId))
+        }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
-            initialValue = MacroGoalEntity(1, 2000, 150f, 200f, 65f)
+            initialValue = MacroGoals(userId = currentUserId)
         )
 
-    // Summary mode and anchor date flows
+    // Selected Day Meals
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val todayMeals: StateFlow<List<MealRecord>> = _selectedDateMillis
+        .flatMapLatest { dateMillis ->
+            val (startOfDay, endOfDay) = SummaryCalculator.getDayRange(dateMillis)
+            repository.observeMealsInRange(currentUserId, startOfDay, endOfDay)
+                .catch { error ->
+                    handleStreamError(error, "daily meals")
+                    emit(emptyList())
+                }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    // Selected Day Water Intake (mL)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val todayWaterMl: StateFlow<Int> = _selectedDateMillis
+        .flatMapLatest { dateMillis ->
+            val dateKey = SummaryCalculator.formatDateKey(dateMillis)
+            repository.observeWaterForDate(currentUserId, dateKey)
+                .catch { error ->
+                    handleStreamError(error, "water intake")
+                    emit(0)
+                }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = 0
+        )
+
+    // Saved Favorite Meals
+    val favorites: StateFlow<List<FavoriteMeal>> = repository.observeFavorites(currentUserId)
+        .catch { error ->
+            handleStreamError(error, "favorites")
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    // Recent Unique Meals for 1-Tap Re-Logging
+    val recentUniqueMeals: StateFlow<List<MealRecord>> = repository.observeRecentMeals(currentUserId, 30L)
+        .map { meals ->
+            val seen = LinkedHashSet<String>()
+            meals.filter { meal ->
+                val key = "${meal.mealName.trim().lowercase(Locale.US)}|${meal.calories}"
+                seen.add(key)
+            }.take(10)
+        }
+        .catch { error ->
+            handleStreamError(error, "recent meals")
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    // Summary Mode & Anchor Date
     private val _summaryMode = MutableStateFlow(SummaryMode.WEEK)
     val summaryMode: StateFlow<SummaryMode> = _summaryMode.asStateFlow()
 
@@ -210,14 +272,39 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
     val summaryAnchorDateMillis: StateFlow<Long> = _summaryAnchorDateMillis.asStateFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val summaryMeals: StateFlow<List<MealEntity>> = combine(_summaryMode, _summaryAnchorDateMillis) { mode, anchor ->
+    val summaryMeals: StateFlow<List<MealRecord>> = combine(_summaryMode, _summaryAnchorDateMillis) { mode, anchor ->
         Pair(mode, anchor)
     }.flatMapLatest { (mode, anchor) ->
         val (start, end) = when (mode) {
-            SummaryMode.WEEK -> getWeekRange(anchor)
-            SummaryMode.MONTH -> getMonthRange(anchor)
+            SummaryMode.WEEK -> SummaryCalculator.getWeekRange(anchor)
+            SummaryMode.MONTH -> SummaryCalculator.getMonthRange(anchor)
         }
-        repository.getMealsBetween(start, end)
+        repository.observeMealsInRange(currentUserId, start, end)
+            .catch { error ->
+                handleStreamError(error, "summary meals")
+                emit(emptyList())
+            }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val summaryWaterLogs: StateFlow<List<WaterLog>> = combine(_summaryMode, _summaryAnchorDateMillis) { mode, anchor ->
+        Pair(mode, anchor)
+    }.flatMapLatest { (mode, anchor) ->
+        val (start, end) = when (mode) {
+            SummaryMode.WEEK -> SummaryCalculator.getWeekRange(anchor)
+            SummaryMode.MONTH -> SummaryCalculator.getMonthRange(anchor)
+        }
+        val startKey = SummaryCalculator.formatDateKey(start)
+        val endKey = SummaryCalculator.formatDateKey(end)
+        repository.observeWaterLogsInRange(currentUserId, startKey, endKey)
+            .catch { error ->
+                handleStreamError(error, "hydration summary")
+                emit(emptyList())
+            }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -227,49 +314,23 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
     val summaryUiState: StateFlow<SummaryUiState> = combine(
         _summaryMode,
         _summaryAnchorDateMillis,
-        summaryMeals
-    ) { mode, anchor, meals ->
-        computeSummaryUiState(mode, anchor, meals)
+        summaryMeals,
+        summaryWaterLogs
+    ) { mode, anchor, meals, waterLogs ->
+        SummaryCalculator.computeSummaryUiState(mode, anchor, meals, waterLogs)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = computeSummaryUiState(SummaryMode.WEEK, System.currentTimeMillis(), emptyList())
+        initialValue = SummaryCalculator.computeSummaryUiState(
+            SummaryMode.WEEK,
+            System.currentTimeMillis(),
+            emptyList(),
+            emptyList()
+        )
     )
 
-    // Meals for the selected date
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val todayMeals: StateFlow<List<MealEntity>> = _selectedDateMillis
-        .flatMapLatest { dateMillis ->
-            val calendar = Calendar.getInstance().apply { timeInMillis = dateMillis }
-            val (startOfDay, endOfDay) = getDayRange(calendar)
-            repository.getTodayMeals(startOfDay, endOfDay)
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
-
-    private fun getDayRange(cal: Calendar): Pair<Long, Long> {
-        val start = (cal.clone() as Calendar).apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-
-        val end = (cal.clone() as Calendar).apply {
-            set(Calendar.HOUR_OF_DAY, 23)
-            set(Calendar.MINUTE, 59)
-            set(Calendar.SECOND, 59)
-            set(Calendar.MILLISECOND, 999)
-        }.timeInMillis
-
-        return Pair(start, end)
-    }
-
     // ==========================================
-    // DATE NAVIGATION LOGIC
+    // DATE & SUMMARY NAVIGATION
     // ==========================================
 
     fun goToPreviousDay() {
@@ -311,10 +372,6 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         showInfo("Viewing yesterday's log. New entries will be saved to yesterday.")
     }
 
-    // ==========================================
-    // SUMMARY NAVIGATION LOGIC
-    // ==========================================
-
     fun setSummaryMode(mode: SummaryMode) {
         _summaryMode.value = mode
     }
@@ -341,238 +398,37 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         _summaryAnchorDateMillis.value = _selectedDateMillis.value
     }
 
-    companion object {
-        fun getWeekRange(anchorMillis: Long): Pair<Long, Long> {
-            val cal = Calendar.getInstance(Locale.getDefault())
-            cal.timeInMillis = anchorMillis
-            cal.set(Calendar.HOUR_OF_DAY, 0)
-            cal.set(Calendar.MINUTE, 0)
-            cal.set(Calendar.SECOND, 0)
-            cal.set(Calendar.MILLISECOND, 0)
-
-            val dayOfWeek = cal.get(Calendar.DAY_OF_WEEK)
-            val daysFromMonday = if (dayOfWeek == Calendar.SUNDAY) 6 else dayOfWeek - Calendar.MONDAY
-            cal.add(Calendar.DAY_OF_YEAR, -daysFromMonday)
-            val startMillis = cal.timeInMillis
-
-            cal.add(Calendar.DAY_OF_YEAR, 6)
-            cal.set(Calendar.HOUR_OF_DAY, 23)
-            cal.set(Calendar.MINUTE, 59)
-            cal.set(Calendar.SECOND, 59)
-            cal.set(Calendar.MILLISECOND, 999)
-            val endMillis = cal.timeInMillis
-
-            return Pair(startMillis, endMillis)
-        }
-
-        fun getMonthRange(anchorMillis: Long): Pair<Long, Long> {
-            val cal = Calendar.getInstance(Locale.getDefault())
-            cal.timeInMillis = anchorMillis
-            cal.set(Calendar.DAY_OF_MONTH, 1)
-            cal.set(Calendar.HOUR_OF_DAY, 0)
-            cal.set(Calendar.MINUTE, 0)
-            cal.set(Calendar.SECOND, 0)
-            cal.set(Calendar.MILLISECOND, 0)
-            val startMillis = cal.timeInMillis
-
-            val maxDay = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
-            cal.set(Calendar.DAY_OF_MONTH, maxDay)
-            cal.set(Calendar.HOUR_OF_DAY, 23)
-            cal.set(Calendar.MINUTE, 59)
-            cal.set(Calendar.SECOND, 59)
-            cal.set(Calendar.MILLISECOND, 999)
-            val endMillis = cal.timeInMillis
-
-            return Pair(startMillis, endMillis)
-        }
-
-        fun computeSummaryUiState(
-            mode: SummaryMode,
-            anchorMillis: Long,
-            meals: List<MealEntity>
-        ): SummaryUiState {
-            val (startMillis, endMillis) = when (mode) {
-                SummaryMode.WEEK -> getWeekRange(anchorMillis)
-                SummaryMode.MONTH -> getMonthRange(anchorMillis)
-            }
-
-            val calStart = Calendar.getInstance(Locale.getDefault()).apply { timeInMillis = startMillis }
-            val calEnd = Calendar.getInstance(Locale.getDefault()).apply { timeInMillis = endMillis }
-
-            val daysInPeriod = when (mode) {
-                SummaryMode.WEEK -> 7
-                SummaryMode.MONTH -> calStart.getActualMaximum(Calendar.DAY_OF_MONTH)
-            }
-
-            val periodLabel = when (mode) {
-                SummaryMode.WEEK -> {
-                    val sameMonth = calStart.get(Calendar.MONTH) == calEnd.get(Calendar.MONTH)
-                    val sameYear = calStart.get(Calendar.YEAR) == calEnd.get(Calendar.YEAR)
-                    val monthFormat = SimpleDateFormat("MMM", Locale.getDefault())
-                    val dayFormat = SimpleDateFormat("d", Locale.getDefault())
-                    val yearFormat = SimpleDateFormat("yyyy", Locale.getDefault())
-
-                    val startMonth = monthFormat.format(calStart.time)
-                    val startDay = dayFormat.format(calStart.time)
-                    val endMonth = monthFormat.format(calEnd.time)
-                    val endDay = dayFormat.format(calEnd.time)
-                    val year = yearFormat.format(calStart.time)
-
-                    if (sameMonth && sameYear) {
-                        "$startMonth $startDay–$endDay, $year"
-                    } else if (sameYear) {
-                        "$startMonth $startDay – $endMonth $endDay, $year"
-                    } else {
-                        val endYear = yearFormat.format(calEnd.time)
-                        "$startMonth $startDay, $year – $endMonth $endDay, $endYear"
-                    }
-                }
-                SummaryMode.MONTH -> {
-                    SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(calStart.time)
-                }
-            }
-
-            val totalCals = meals.sumOf { it.calories }
-            val totalProt = meals.sumOf { it.proteinGrams.toDouble() }.toFloat()
-            val totalCarb = meals.sumOf { it.carbsGrams.toDouble() }.toFloat()
-            val totalFat = meals.sumOf { it.fatsGrams.toDouble() }.toFloat()
-            val totalFib = meals.sumOf { it.fiberGrams.toDouble() }.toFloat()
-            val totalSug = meals.sumOf { it.sugarGrams.toDouble() }.toFloat()
-
-            val divisor = daysInPeriod.coerceAtLeast(1)
-            val avgCals = (totalCals.toDouble() / divisor).roundToInt()
-            val avgProt = totalProt / divisor
-            val avgCarb = totalCarb / divisor
-            val avgFat = totalFat / divisor
-            val avgFib = totalFib / divisor
-            val avgSug = totalSug / divisor
-
-            var bCount = 0
-            var lCount = 0
-            var dCount = 0
-            var sCount = 0
-            meals.forEach { m ->
-                when (m.mealType.lowercase(Locale.getDefault()).trim()) {
-                    "breakfast" -> bCount++
-                    "lunch" -> lCount++
-                    "dinner" -> dCount++
-                    "snack" -> sCount++
-                    else -> sCount++
-                }
-            }
-
-            val dailyBars = mutableListOf<DailyCalorieBar>()
-            val todayCal = Calendar.getInstance(Locale.getDefault())
-
-            val loopCal = Calendar.getInstance(Locale.getDefault()).apply { timeInMillis = startMillis }
-            val loggedDaysSet = mutableSetOf<String>()
-
-            for (i in 0 until daysInPeriod) {
-                val dayStart = (loopCal.clone() as Calendar).apply {
-                    set(Calendar.HOUR_OF_DAY, 0)
-                    set(Calendar.MINUTE, 0)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }.timeInMillis
-
-                val dayEnd = (loopCal.clone() as Calendar).apply {
-                    set(Calendar.HOUR_OF_DAY, 23)
-                    set(Calendar.MINUTE, 59)
-                    set(Calendar.SECOND, 59)
-                    set(Calendar.MILLISECOND, 999)
-                }.timeInMillis
-
-                val dayMeals = meals.filter { it.timestamp in dayStart..dayEnd }
-                val dayCals = dayMeals.sumOf { it.calories }
-
-                val dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(loopCal.time)
-                if (dayMeals.isNotEmpty()) {
-                    loggedDaysSet.add(dayKey)
-                }
-
-                val isToday = loopCal.get(Calendar.YEAR) == todayCal.get(Calendar.YEAR) &&
-                        loopCal.get(Calendar.DAY_OF_YEAR) == todayCal.get(Calendar.DAY_OF_YEAR)
-
-                val dayLabel = when (mode) {
-                    SummaryMode.WEEK -> SimpleDateFormat("EEE", Locale.getDefault()).format(loopCal.time)
-                    SummaryMode.MONTH -> SimpleDateFormat("d", Locale.getDefault()).format(loopCal.time)
-                }
-
-                val fullDateFormatted = when (mode) {
-                    SummaryMode.WEEK -> SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(loopCal.time)
-                    SummaryMode.MONTH -> SimpleDateFormat("MMM d", Locale.getDefault()).format(loopCal.time)
-                }
-
-                dailyBars.add(
-                    DailyCalorieBar(
-                        dayLabel = dayLabel,
-                        fullDateFormatted = fullDateFormatted,
-                        totalCalories = dayCals,
-                        isToday = isToday,
-                        startOfDayMillis = dayStart
-                    )
-                )
-
-                loopCal.add(Calendar.DAY_OF_YEAR, 1)
-            }
-
-            return SummaryUiState(
-                mode = mode,
-                anchorDateMillis = anchorMillis,
-                periodLabel = periodLabel,
-                startDateMillis = startMillis,
-                endDateMillis = endMillis,
-                daysInPeriod = daysInPeriod,
-                loggedDaysCount = loggedDaysSet.size,
-                totalCalories = totalCals,
-                totalProtein = totalProt,
-                totalCarbs = totalCarb,
-                totalFats = totalFat,
-                totalFiber = totalFib,
-                totalSugar = totalSug,
-                avgCalories = avgCals,
-                avgProtein = avgProt,
-                avgCarbs = avgCarb,
-                avgFats = avgFat,
-                avgFiber = avgFib,
-                avgSugar = avgSug,
-                dailyCalorieBars = dailyBars,
-                breakfastCount = bCount,
-                lunchCount = lCount,
-                dinnerCount = dCount,
-                snackCount = sCount,
-                isEmpty = meals.isEmpty()
-            )
-        }
-    }
-
     // ==========================================
-    // THEME & SETTINGS LOGIC
+    // THEME
     // ==========================================
 
     fun toggleTheme() {
-        val newMode = !_isDarkMode.value
-        _isDarkMode.value = newMode
-        prefs.edit().putBoolean("dark_theme_enabled", newMode).apply()
+        setDarkMode(!_isDarkMode.value)
     }
 
     fun setDarkMode(enabled: Boolean) {
         _isDarkMode.value = enabled
         prefs.edit().putBoolean("dark_theme_enabled", enabled).apply()
+        onThemeChanged(enabled)
     }
 
-    fun setCustomApiKey(key: String?) {
-        val sanitized = key?.trim()?.takeIf { it.isNotBlank() }
-        _customApiKey.value = sanitized
-        if (sanitized != null) {
-            prefs.edit().putString("custom_gemini_api_key", sanitized).apply()
+    fun saveCustomApiKey(rawKey: String) {
+        val cleaned = rawKey.trim()
+        _customApiKey.value = cleaned
+        prefs.edit().putString("custom_gemini_api_key", cleaned).apply()
+        if (cleaned.isNotBlank()) {
+            showInfo("Custom Gemini API key saved for live AI analysis")
         } else {
-            prefs.edit().remove("custom_gemini_api_key").apply()
+            showInfo("Custom Gemini API key cleared")
         }
     }
 
+    fun clearCustomApiKey() {
+        saveCustomApiKey("")
+    }
+
     // ==========================================
-    // MEAL ANALYSIS (AI & HONEST FALLBACK)
+    // AI MEAL & LABEL ANALYSIS (3-TIER RESILIENT)
     // ==========================================
 
     fun analyzeTextMeal(description: String) {
@@ -583,20 +439,23 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isAnalyzing.value = true
             _errorMessage.value = null
-            _analysisStatusText.value = "Estimating portion sizes and macros..."
+            _analysisStatusText.value = if (isFirebaseConfigured || _customApiKey.value.isNotBlank()) {
+                "Estimating portion sizes and macros with Gemini AI..."
+            } else {
+                "Estimating meal macros..."
+            }
 
-            val result = repository.analyzeMeal(
-                text = description,
-                bitmap = null,
-                customApiKey = _customApiKey.value
+            val result = aiService.analyzeMeal(
+                textDescription = description,
+                imageBitmap = null,
+                scanMode = PhotoScanMode.FOOD_PLATE,
+                useFirebaseAi = isFirebaseConfigured,
+                customApiKey = _customApiKey.value.takeIf { it.isNotBlank() }
             )
 
             _isAnalyzing.value = false
 
             result.onSuccess { estimated ->
-                if (!estimated.isAiEstimate) {
-                    showInfo("AI unavailable. Showing a rough local estimate. Please review and edit before saving.")
-                }
                 _reviewState.value = ReviewMealState(
                     id = null,
                     mealName = estimated.mealName,
@@ -607,36 +466,43 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
                     fiber = estimated.fiber,
                     sugar = estimated.sugar,
                     mealType = estimated.mealType.ifBlank { guessMealTypeFromTime() },
+                    servingDescription = estimated.servingDescription,
                     notes = estimated.notes,
                     photoBitmap = null,
-                    imagePath = null,
-                    isAiEstimate = estimated.isAiEstimate
+                    imagePath = "",
+                    aiEstimated = estimated.aiEstimated
                 )
             }.onFailure { err ->
-                _errorMessage.value = err.localizedMessage ?: "Failed to analyze meal"
+                _errorMessage.value = err.localizedMessage ?: "Failed to analyze meal."
             }
         }
     }
 
-    fun analyzePhotoMeal(bitmap: Bitmap, promptAddition: String? = null) {
+    fun analyzePhotoMeal(
+        bitmap: Bitmap,
+        promptAddition: String? = null,
+        scanMode: PhotoScanMode = PhotoScanMode.FOOD_PLATE
+    ) {
         viewModelScope.launch {
             _isAnalyzing.value = true
             _errorMessage.value = null
-            _analysisStatusText.value = "Recognizing food items in photo with AI..."
+            _analysisStatusText.value = when (scanMode) {
+                PhotoScanMode.NUTRITION_LABEL -> "Reading Nutrition Facts label with Gemini AI..."
+                PhotoScanMode.FOOD_PLATE -> "Recognizing food items in photo with Gemini AI..."
+            }
 
-            val result = repository.analyzeMeal(
-                text = promptAddition?.takeIf { it.isNotBlank() },
-                bitmap = bitmap,
-                customApiKey = _customApiKey.value
+            val result = aiService.analyzeMeal(
+                textDescription = promptAddition?.takeIf { it.isNotBlank() },
+                imageBitmap = bitmap,
+                scanMode = scanMode,
+                useFirebaseAi = isFirebaseConfigured,
+                customApiKey = _customApiKey.value.takeIf { it.isNotBlank() }
             )
 
             _isAnalyzing.value = false
 
             result.onSuccess { estimated ->
                 val savedPath = saveImageToInternalStorage(bitmap)
-                if (!estimated.isAiEstimate) {
-                    showInfo("AI unavailable. Showing a rough local estimate. Please review and edit before saving.")
-                }
                 _reviewState.value = ReviewMealState(
                     id = null,
                     mealName = estimated.mealName,
@@ -647,22 +513,23 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
                     fiber = estimated.fiber,
                     sugar = estimated.sugar,
                     mealType = estimated.mealType.ifBlank { guessMealTypeFromTime() },
+                    servingDescription = estimated.servingDescription,
                     notes = estimated.notes,
                     photoBitmap = bitmap,
                     imagePath = savedPath,
-                    isAiEstimate = estimated.isAiEstimate
+                    aiEstimated = estimated.aiEstimated
                 )
             }.onFailure { err ->
-                _errorMessage.value = err.localizedMessage ?: "Failed to analyze photo"
+                _errorMessage.value = err.localizedMessage ?: "Failed to analyze photo."
             }
         }
     }
 
     // ==========================================
-    // MANUAL LOGGING & EDIT FLOW
+    // MEAL CRUD, FAVORITES & QUICK RE-LOGGING
     // ==========================================
 
-    fun openEditMeal(meal: MealEntity) {
+    fun openEditMeal(meal: MealRecord) {
         _reviewState.value = ReviewMealState(
             id = meal.id,
             mealName = meal.mealName,
@@ -673,10 +540,11 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
             fiber = meal.fiberGrams,
             sugar = meal.sugarGrams,
             mealType = meal.mealType,
+            servingDescription = "Logged entry",
             notes = meal.notes,
             photoBitmap = null,
-            imagePath = meal.imageUriOrBase64,
-            isAiEstimate = meal.isAiEstimated,
+            imagePath = meal.localImagePath,
+            aiEstimated = meal.aiEstimated,
             originalTimestamp = meal.timestamp
         )
     }
@@ -684,110 +552,212 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
     fun logMealManually(
         name: String,
         calories: Int,
-        protein: Float,
-        carbs: Float,
-        fats: Float,
-        fiber: Float = 0f,
-        sugar: Float = 0f,
+        protein: Double,
+        carbs: Double,
+        fats: Double,
+        fiber: Double = 0.0,
+        sugar: Double = 0.0,
         mealType: String = "Meal",
         notes: String = ""
     ) {
         viewModelScope.launch {
             val timestamp = calculateTimestampForSelectedDate(null)
-            val meal = MealEntity(
-                id = 0,
-                mealName = name.ifBlank { "Logged Meal" },
+            val meal = MealRecord(
+                userId = currentUserId,
+                mealName = MealValidation.sanitizeMealName(name),
                 calories = calories.coerceAtLeast(0),
-                proteinGrams = protein.coerceAtLeast(0f),
-                carbsGrams = carbs.coerceAtLeast(0f),
-                fatsGrams = fats.coerceAtLeast(0f),
-                fiberGrams = fiber.coerceAtLeast(0f),
-                sugarGrams = sugar.coerceAtLeast(0f),
-                mealType = mealType.ifBlank { "Meal" },
+                proteinGrams = protein.coerceAtLeast(0.0),
+                carbsGrams = carbs.coerceAtLeast(0.0),
+                fatsGrams = fats.coerceAtLeast(0.0),
+                fiberGrams = fiber.coerceAtLeast(0.0),
+                sugarGrams = sugar.coerceAtLeast(0.0),
+                mealType = MealValidation.normalizeMealType(mealType),
                 timestamp = timestamp,
-                imageUriOrBase64 = null,
-                notes = notes,
-                isAiEstimated = false
+                localImagePath = "",
+                notes = MealValidation.sanitizeNotes(notes),
+                aiEstimated = false
             )
-            repository.saveMeal(meal)
-            showInfo("Saved \"${meal.mealName}\" to your log")
+            repository.addMeal(currentUserId, meal)
+                .onSuccess { showInfo("Saved \"${meal.mealName}\" to your cloud log") }
+                .onFailure { err -> _errorMessage.value = err.localizedMessage ?: "Failed to save meal" }
+        }
+    }
+
+    fun quickReLogMeal(
+        mealName: String,
+        calories: Int,
+        protein: Double,
+        carbs: Double,
+        fats: Double,
+        fiber: Double,
+        sugar: Double,
+        mealType: String,
+        notes: String
+    ) {
+        viewModelScope.launch {
+            val timestamp = calculateTimestampForSelectedDate(null)
+            val meal = MealRecord(
+                userId = currentUserId,
+                mealName = MealValidation.sanitizeMealName(mealName),
+                calories = calories.coerceAtLeast(0),
+                proteinGrams = protein.coerceAtLeast(0.0),
+                carbsGrams = carbs.coerceAtLeast(0.0),
+                fatsGrams = fats.coerceAtLeast(0.0),
+                fiberGrams = fiber.coerceAtLeast(0.0),
+                sugarGrams = sugar.coerceAtLeast(0.0),
+                mealType = MealValidation.normalizeMealType(mealType.ifBlank { guessMealTypeFromTime() }),
+                timestamp = timestamp,
+                localImagePath = "",
+                notes = MealValidation.sanitizeNotes(notes),
+                aiEstimated = false
+            )
+            repository.addMeal(currentUserId, meal)
+                .onSuccess { showInfo("Re-logged \"${meal.mealName}\" (+${meal.calories} kcal)") }
+                .onFailure { err -> _errorMessage.value = err.localizedMessage ?: "Failed to re-log meal" }
         }
     }
 
     fun saveReviewedMeal(
         name: String,
         calories: Int,
-        protein: Float,
-        carbs: Float,
-        fats: Float,
-        fiber: Float,
-        sugar: Float,
+        protein: Double,
+        carbs: Double,
+        fats: Double,
+        fiber: Double,
+        sugar: Double,
         mealType: String,
-        notes: String
+        notes: String,
+        saveToFavorites: Boolean = false
     ) {
         val currentReview = _reviewState.value ?: return
         viewModelScope.launch {
-            val isEditing = currentReview.id != null
-            val timestamp = calculateTimestampForSelectedDate(currentReview.originalTimestamp)
+            val sanitizedName = MealValidation.sanitizeMealName(name)
+            val normalizedType = MealValidation.normalizeMealType(mealType)
+            val sanitizedNotes = MealValidation.sanitizeNotes(notes)
 
-            val meal = MealEntity(
-                id = currentReview.id ?: 0L,
-                mealName = name.ifBlank { "Logged Meal" },
-                calories = calories.coerceAtLeast(0),
-                proteinGrams = protein.coerceAtLeast(0f),
-                carbsGrams = carbs.coerceAtLeast(0f),
-                fatsGrams = fats.coerceAtLeast(0f),
-                fiberGrams = fiber.coerceAtLeast(0f),
-                sugarGrams = sugar.coerceAtLeast(0f),
-                mealType = mealType.ifBlank { "Meal" },
-                timestamp = timestamp,
-                imageUriOrBase64 = currentReview.imagePath,
-                notes = notes,
-                isAiEstimated = currentReview.isAiEstimate
-            )
-
-            if (isEditing) {
-                repository.updateMeal(meal)
-                showInfo("Updated \"${meal.mealName}\"")
+            val editId = currentReview.id
+            val saveResult = if (editId != null) {
+                repository.updateMeal(
+                    userId = currentUserId,
+                    mealId = editId,
+                    mealName = sanitizedName,
+                    calories = calories.coerceAtLeast(0),
+                    proteinGrams = protein.coerceAtLeast(0.0),
+                    carbsGrams = carbs.coerceAtLeast(0.0),
+                    fatsGrams = fats.coerceAtLeast(0.0),
+                    fiberGrams = fiber.coerceAtLeast(0.0),
+                    sugarGrams = sugar.coerceAtLeast(0.0),
+                    mealType = normalizedType,
+                    notes = sanitizedNotes
+                )
             } else {
-                repository.saveMeal(meal)
-                showInfo("Saved \"${meal.mealName}\" to your daily log")
+                val timestamp = calculateTimestampForSelectedDate(currentReview.originalTimestamp)
+                val meal = MealRecord(
+                    userId = currentUserId,
+                    mealName = sanitizedName,
+                    calories = calories.coerceAtLeast(0),
+                    proteinGrams = protein.coerceAtLeast(0.0),
+                    carbsGrams = carbs.coerceAtLeast(0.0),
+                    fatsGrams = fats.coerceAtLeast(0.0),
+                    fiberGrams = fiber.coerceAtLeast(0.0),
+                    sugarGrams = sugar.coerceAtLeast(0.0),
+                    mealType = normalizedType,
+                    timestamp = timestamp,
+                    localImagePath = currentReview.imagePath,
+                    notes = sanitizedNotes,
+                    aiEstimated = currentReview.aiEstimated
+                )
+                repository.addMeal(currentUserId, meal).map { Unit }
             }
 
-            _reviewState.value = null
+            saveResult.onSuccess {
+                if (saveToFavorites && !isMatchingFavorite(sanitizedName, calories)) {
+                    repository.addFavorite(
+                        currentUserId,
+                        FavoriteMeal(
+                            userId = currentUserId,
+                            mealName = sanitizedName,
+                            calories = calories.coerceAtLeast(0),
+                            proteinGrams = protein.coerceAtLeast(0.0),
+                            carbsGrams = carbs.coerceAtLeast(0.0),
+                            fatsGrams = fats.coerceAtLeast(0.0),
+                            fiberGrams = fiber.coerceAtLeast(0.0),
+                            sugarGrams = sugar.coerceAtLeast(0.0),
+                            mealType = normalizedType,
+                            notes = sanitizedNotes
+                        )
+                    )
+                }
+                val actionMsg = if (editId != null) {
+                    "Updated \"$sanitizedName\""
+                } else if (saveToFavorites) {
+                    "Saved \"$sanitizedName\" to log & favorites"
+                } else {
+                    "Saved \"$sanitizedName\" to your daily log"
+                }
+                showInfo(actionMsg)
+                _reviewState.value = null
+            }.onFailure { err ->
+                _errorMessage.value = err.localizedMessage ?: "Failed to save meal"
+            }
         }
     }
 
-    private fun calculateTimestampForSelectedDate(originalTimestamp: Long?): Long {
-        if (originalTimestamp != null) {
-            return originalTimestamp
-        }
-        val nowCal = Calendar.getInstance()
-        val selectedCal = Calendar.getInstance().apply { timeInMillis = _selectedDateMillis.value }
-
-        val isSameDay = nowCal.get(Calendar.YEAR) == selectedCal.get(Calendar.YEAR) &&
-                nowCal.get(Calendar.DAY_OF_YEAR) == selectedCal.get(Calendar.DAY_OF_YEAR)
-
-        return if (isSameDay) {
-            System.currentTimeMillis()
-        } else {
-            // Apply current hour & minute to selected calendar day
-            selectedCal.apply {
-                set(Calendar.HOUR_OF_DAY, nowCal.get(Calendar.HOUR_OF_DAY))
-                set(Calendar.MINUTE, nowCal.get(Calendar.MINUTE))
-                set(Calendar.SECOND, nowCal.get(Calendar.SECOND))
-            }.timeInMillis
+    fun toggleFavoriteForMeal(meal: MealRecord) {
+        viewModelScope.launch {
+            val existing = favorites.value.firstOrNull {
+                it.mealName.equals(meal.mealName, ignoreCase = true) && it.calories == meal.calories
+            }
+            if (existing != null) {
+                repository.deleteFavorite(currentUserId, existing.id)
+                    .onSuccess { showInfo("Removed \"${meal.mealName}\" from Favorites") }
+                    .onFailure { err -> _errorMessage.value = err.localizedMessage ?: "Failed to remove favorite" }
+            } else {
+                repository.addFavorite(
+                    currentUserId,
+                    FavoriteMeal(
+                        userId = currentUserId,
+                        mealName = meal.mealName,
+                        calories = meal.calories,
+                        proteinGrams = meal.proteinGrams,
+                        carbsGrams = meal.carbsGrams,
+                        fatsGrams = meal.fatsGrams,
+                        fiberGrams = meal.fiberGrams,
+                        sugarGrams = meal.sugarGrams,
+                        mealType = meal.mealType,
+                        notes = meal.notes
+                    )
+                ).onSuccess {
+                    showInfo("Added \"${meal.mealName}\" to Favorites")
+                }.onFailure { err ->
+                    _errorMessage.value = err.localizedMessage ?: "Failed to save favorite"
+                }
+            }
         }
     }
 
-    private fun guessMealTypeFromTime(): String {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        return when (hour) {
-            in 5..10 -> "Breakfast"
-            in 11..14 -> "Lunch"
-            in 15..17 -> "Snack"
-            in 18..22 -> "Dinner"
-            else -> "Snack"
+    fun removeFavorite(favorite: FavoriteMeal) {
+        viewModelScope.launch {
+            repository.deleteFavorite(currentUserId, favorite.id)
+                .onSuccess { showInfo("Removed \"${favorite.mealName}\" from Favorites") }
+                .onFailure { err -> _errorMessage.value = err.localizedMessage ?: "Failed to remove favorite" }
+        }
+    }
+
+    private fun isMatchingFavorite(name: String, calories: Int): Boolean {
+        return favorites.value.any {
+            it.mealName.equals(name, ignoreCase = true) && it.calories == calories
+        }
+    }
+
+    fun deleteMeal(meal: MealRecord) {
+        viewModelScope.launch {
+            if (meal.localImagePath.isNotBlank()) {
+                deletePhotoFile(meal.localImagePath)
+            }
+            repository.deleteMeal(currentUserId, meal.id)
+                .onSuccess { showInfo("Meal deleted") }
+                .onFailure { err -> _errorMessage.value = err.localizedMessage ?: "Failed to delete meal" }
         }
     }
 
@@ -796,46 +766,39 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ==========================================
-    // MEAL DELETION WITH PHOTO DISK CLEANUP
+    // HYDRATION & DAILY GOALS
     // ==========================================
 
-    fun deleteMeal(mealId: Long) {
+    fun adjustWater(deltaMl: Int) {
         viewModelScope.launch {
-            val meal = repository.getMealById(mealId)
-            if (meal?.imageUriOrBase64 != null) {
-                deletePhotoFile(meal.imageUriOrBase64)
-            }
-            repository.deleteMeal(mealId)
-            showInfo("Meal deleted")
+            val dateKey = SummaryCalculator.formatDateKey(_selectedDateMillis.value)
+            repository.adjustWaterIntake(currentUserId, dateKey, deltaMl)
+                .onFailure { err ->
+                    _errorMessage.value = err.localizedMessage ?: "Failed to update water intake"
+                }
         }
     }
 
-    private fun deletePhotoFile(path: String) {
-        try {
-            val file = File(path)
-            if (file.exists()) {
-                file.delete()
-            }
-        } catch (_: Exception) {
-            // non-fatal cleanup
-        }
-    }
-
-    // ==========================================
-    // GOALS & NOTIFICATIONS
-    // ==========================================
-
-    fun updateGoals(calories: Int, protein: Float, carbs: Float, fats: Float) {
+    fun updateGoals(
+        calories: Int,
+        protein: Double,
+        carbs: Double,
+        fats: Double,
+        waterMl: Int = macroGoals.value.targetWaterMl
+    ) {
         viewModelScope.launch {
-            val updated = MacroGoalEntity(
-                id = 1,
-                targetCalories = calories.coerceAtLeast(500),
-                targetProtein = protein.coerceAtLeast(10f),
-                targetCarbs = carbs.coerceAtLeast(10f),
-                targetFats = fats.coerceAtLeast(5f)
-            )
-            repository.updateGoals(updated)
-            showInfo("Macro targets updated")
+            repository.saveMacroGoals(
+                userId = currentUserId,
+                targetCalories = calories.coerceIn(500, 15_000),
+                targetProtein = protein.coerceIn(10.0, 800.0),
+                targetCarbs = carbs.coerceIn(0.0, 1500.0),
+                targetFats = fats.coerceIn(5.0, 600.0),
+                targetWaterMl = waterMl.coerceIn(250, 15_000)
+            ).onSuccess {
+                showInfo("Daily macro & hydration targets synced")
+            }.onFailure { err ->
+                _errorMessage.value = err.localizedMessage ?: "Failed to update goals"
+            }
         }
     }
 
@@ -859,23 +822,24 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ==========================================
-    // DATA EXPORT & IMPORT BACKUP LOGIC
+    // DATA EXPORT & IMPORT BACKUP
     // ==========================================
 
     suspend fun generateBackupJsonString(): String = withContext(Dispatchers.IO) {
-        val meals = repository.getAllMealsDirect()
-        val goals = repository.getMacroGoalsDirect()
+        val meals = repository.getAllMealsOnce(currentUserId).getOrThrow()
+        val goals = repository.getMacroGoalsOnce(currentUserId).getOrThrow()
 
         val root = JSONObject()
         root.put("appName", "NutriSnap")
-        root.put("version", 2)
+        root.put("version", 3)
         root.put("exportedAt", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date()))
 
         val goalsObj = JSONObject()
         goalsObj.put("targetCalories", goals.targetCalories)
-        goalsObj.put("targetProtein", goals.targetProtein.toDouble())
-        goalsObj.put("targetCarbs", goals.targetCarbs.toDouble())
-        goalsObj.put("targetFats", goals.targetFats.toDouble())
+        goalsObj.put("targetProtein", goals.targetProtein)
+        goalsObj.put("targetCarbs", goals.targetCarbs)
+        goalsObj.put("targetFats", goals.targetFats)
+        goalsObj.put("targetWaterMl", goals.targetWaterMl)
         root.put("macroGoals", goalsObj)
 
         val mealsArray = JSONArray()
@@ -883,16 +847,15 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
             val mObj = JSONObject()
             mObj.put("mealName", m.mealName)
             mObj.put("calories", m.calories)
-            mObj.put("proteinGrams", m.proteinGrams.toDouble())
-            mObj.put("carbsGrams", m.carbsGrams.toDouble())
-            mObj.put("fatsGrams", m.fatsGrams.toDouble())
-            mObj.put("fiberGrams", m.fiberGrams.toDouble())
-            mObj.put("sugarGrams", m.sugarGrams.toDouble())
+            mObj.put("proteinGrams", m.proteinGrams)
+            mObj.put("carbsGrams", m.carbsGrams)
+            mObj.put("fatsGrams", m.fatsGrams)
+            mObj.put("fiberGrams", m.fiberGrams)
+            mObj.put("sugarGrams", m.sugarGrams)
             mObj.put("mealType", m.mealType)
             mObj.put("timestamp", m.timestamp)
             mObj.put("notes", m.notes)
-            mObj.put("isAiEstimated", m.isAiEstimated)
-            mObj.put("imageUriOrBase64", m.imageUriOrBase64 ?: "")
+            mObj.put("aiEstimated", m.aiEstimated)
             mealsArray.put(mObj)
         }
         root.put("meals", mealsArray)
@@ -923,9 +886,7 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
                         BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).readText()
                     } ?: throw IllegalStateException("Could not open file")
                 }
-
-                val preview = parseBackupJsonContent(jsonContent)
-                _pendingImport.value = preview
+                _pendingImport.value = parseBackupJsonContent(jsonContent)
             } catch (e: Exception) {
                 _errorMessage.value = "Failed to parse backup file: ${e.localizedMessage}"
             }
@@ -936,37 +897,43 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         val root = JSONObject(jsonStr)
         val goalsObj = root.optJSONObject("macroGoals")
         val goals = if (goalsObj != null) {
-            MacroGoalEntity(
-                id = 1,
-                targetCalories = goalsObj.optInt("targetCalories", 2000),
-                targetProtein = goalsObj.optDouble("targetProtein", 150.0).toFloat(),
-                targetCarbs = goalsObj.optDouble("targetCarbs", 200.0).toFloat(),
-                targetFats = goalsObj.optDouble("targetFats", 65.0).toFloat()
+            MacroGoals(
+                userId = currentUserId,
+                targetCalories = goalsObj.optInt("targetCalories", 2000).coerceIn(500, 15_000),
+                targetProtein = goalsObj.optDouble("targetProtein", 150.0).coerceIn(10.0, 800.0),
+                targetCarbs = goalsObj.optDouble("targetCarbs", 200.0).coerceIn(0.0, 1500.0),
+                targetFats = goalsObj.optDouble("targetFats", 65.0).coerceIn(5.0, 600.0),
+                targetWaterMl = goalsObj.optInt("targetWaterMl", 2500).coerceIn(250, 15_000)
             )
         } else {
-            MacroGoalEntity(1, 2000, 150f, 200f, 65f)
+            MacroGoals(userId = currentUserId)
         }
 
-        val mealsList = mutableListOf<MealEntity>()
+        val mealsList = mutableListOf<MealRecord>()
         val mealsArray = root.optJSONArray("meals")
         if (mealsArray != null) {
             for (i in 0 until mealsArray.length()) {
                 val mObj = mealsArray.getJSONObject(i)
+                val aiFlag = if (mObj.has("aiEstimated")) {
+                    mObj.optBoolean("aiEstimated", true)
+                } else {
+                    mObj.optBoolean("isAiEstimated", true)
+                }
                 mealsList.add(
-                    MealEntity(
-                        id = 0,
-                        mealName = mObj.optString("mealName", "Logged Meal"),
-                        calories = mObj.optInt("calories", 0),
-                        proteinGrams = mObj.optDouble("proteinGrams", 0.0).toFloat(),
-                        carbsGrams = mObj.optDouble("carbsGrams", 0.0).toFloat(),
-                        fatsGrams = mObj.optDouble("fatsGrams", 0.0).toFloat(),
-                        fiberGrams = mObj.optDouble("fiberGrams", 0.0).toFloat(),
-                        sugarGrams = mObj.optDouble("sugarGrams", 0.0).toFloat(),
-                        mealType = mObj.optString("mealType", "Meal"),
-                        timestamp = mObj.optLong("timestamp", System.currentTimeMillis()),
-                        imageUriOrBase64 = mObj.optString("imageUriOrBase64").takeIf { it.isNotBlank() },
-                        notes = mObj.optString("notes", ""),
-                        isAiEstimated = mObj.optBoolean("isAiEstimated", true)
+                    MealRecord(
+                        userId = currentUserId,
+                        mealName = MealValidation.sanitizeMealName(mObj.optString("mealName", "Logged Meal")),
+                        calories = mObj.optInt("calories", 0).coerceIn(0, 25_000),
+                        proteinGrams = mObj.optDouble("proteinGrams", 0.0).coerceIn(0.0, 1000.0),
+                        carbsGrams = mObj.optDouble("carbsGrams", 0.0).coerceIn(0.0, 2000.0),
+                        fatsGrams = mObj.optDouble("fatsGrams", 0.0).coerceIn(0.0, 1000.0),
+                        fiberGrams = mObj.optDouble("fiberGrams", 0.0).coerceIn(0.0, 500.0),
+                        sugarGrams = mObj.optDouble("sugarGrams", 0.0).coerceIn(0.0, 1000.0),
+                        mealType = MealValidation.normalizeMealType(mObj.optString("mealType", "Meal")),
+                        timestamp = mObj.optLong("timestamp", System.currentTimeMillis()).coerceAtLeast(0L),
+                        localImagePath = "",
+                        notes = MealValidation.sanitizeNotes(mObj.optString("notes", "")),
+                        aiEstimated = aiFlag
                     )
                 )
             }
@@ -981,14 +948,15 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
     fun confirmImport() {
         val pending = _pendingImport.value ?: return
         viewModelScope.launch {
-            try {
-                repository.overwriteAllData(pending.meals, pending.goals)
-                _pendingImport.value = null
-                showInfo("Data restored successfully! (${pending.mealsCount} meals imported)")
-                _selectedDateMillis.value = System.currentTimeMillis()
-            } catch (e: Exception) {
-                _errorMessage.value = "Failed to restore data: ${e.localizedMessage}"
-            }
+            repository.importBackupData(currentUserId, pending.goals, pending.meals)
+                .onSuccess {
+                    _pendingImport.value = null
+                    showInfo("Data restored to cloud! (${pending.mealsCount} meals imported)")
+                    _selectedDateMillis.value = System.currentTimeMillis()
+                }
+                .onFailure { e ->
+                    _errorMessage.value = "Failed to restore data: ${e.localizedMessage}"
+                }
         }
     }
 
@@ -996,30 +964,12 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         _pendingImport.value = null
     }
 
-    private suspend fun saveImageToInternalStorage(bitmap: Bitmap): String = withContext(Dispatchers.IO) {
-        try {
-            val context = getApplication<Application>().applicationContext
-            val photosDir = File(context.filesDir, "meal_photos")
-            if (!photosDir.exists()) {
-                photosDir.mkdirs()
-            }
-            val filename = "meal_${System.currentTimeMillis()}.jpg"
-            val file = File(photosDir, filename)
-            FileOutputStream(file).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
-            }
-            file.absolutePath
-        } catch (e: Exception) {
-            ""
-        }
-    }
-
     // ==========================================
-    // PIN LOCK & SECURITY LOGIC
+    // PIN LOCK & SECURITY
     // ==========================================
 
     private fun hashPin(pin: String, salt: String): String {
-        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val md = MessageDigest.getInstance("SHA-256")
         val bytes = md.digest((pin + salt).toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it) }
     }
@@ -1031,8 +981,7 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         }
         val storedHash = prefs.getString("pin_hash", null) ?: return false
         val storedSalt = prefs.getString("pin_salt", "") ?: ""
-        val hash = hashPin(inputPin, storedSalt)
-        val matches = hash == storedHash
+        val matches = hashPin(inputPin, storedSalt) == storedHash
         if (matches) {
             _isUnlocked.value = true
         }
@@ -1043,7 +992,7 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         if (newPin.length !in 4..6 || !newPin.all { it.isDigit() }) {
             return false
         }
-        val salt = java.util.UUID.randomUUID().toString()
+        val salt = UUID.randomUUID().toString()
         val hash = hashPin(newPin, salt)
         prefs.edit()
             .putBoolean("pin_lock_enabled", true)
@@ -1066,7 +1015,7 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         if (newPin.length !in 4..6 || !newPin.all { it.isDigit() }) {
             return false
         }
-        val newSalt = java.util.UUID.randomUUID().toString()
+        val newSalt = UUID.randomUUID().toString()
         val newHash = hashPin(newPin, newSalt)
         prefs.edit()
             .putString("pin_hash", newHash)
@@ -1109,5 +1058,77 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
                 _isUnlocked.value = false
             }
         }
+    }
+
+    // ==========================================
+    // HELPERS
+    // ==========================================
+
+    private fun calculateTimestampForSelectedDate(originalTimestamp: Long?): Long {
+        if (originalTimestamp != null) return originalTimestamp
+        val nowCal = Calendar.getInstance()
+        val selectedCal = Calendar.getInstance().apply { timeInMillis = _selectedDateMillis.value }
+
+        val isSameDay = nowCal.get(Calendar.YEAR) == selectedCal.get(Calendar.YEAR) &&
+            nowCal.get(Calendar.DAY_OF_YEAR) == selectedCal.get(Calendar.DAY_OF_YEAR)
+
+        return if (isSameDay) {
+            System.currentTimeMillis()
+        } else {
+            selectedCal.apply {
+                set(Calendar.HOUR_OF_DAY, nowCal.get(Calendar.HOUR_OF_DAY))
+                set(Calendar.MINUTE, nowCal.get(Calendar.MINUTE))
+                set(Calendar.SECOND, nowCal.get(Calendar.SECOND))
+            }.timeInMillis
+        }
+    }
+
+    private fun guessMealTypeFromTime(): String {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        return when (hour) {
+            in 5..10 -> "Breakfast"
+            in 11..14 -> "Lunch"
+            in 15..17 -> "Snack"
+            in 18..22 -> "Dinner"
+            else -> "Snack"
+        }
+    }
+
+    private suspend fun saveImageToInternalStorage(bitmap: Bitmap): String = withContext(Dispatchers.IO) {
+        try {
+            val photosDir = File(filesDir, "meal_photos")
+            if (!photosDir.exists()) {
+                photosDir.mkdirs()
+            }
+            val file = File(photosDir, "meal_${System.currentTimeMillis()}.jpg")
+            FileOutputStream(file).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            }
+            file.absolutePath
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private suspend fun deletePhotoFile(path: String) = withContext(Dispatchers.IO) {
+        try {
+            val file = File(path)
+            if (file.exists()) {
+                file.delete()
+            }
+        } catch (_: Exception) {
+            // non-fatal cleanup
+        }
+    }
+
+    companion object {
+        fun getWeekRange(anchorMillis: Long): Pair<Long, Long> = SummaryCalculator.getWeekRange(anchorMillis)
+        fun getMonthRange(anchorMillis: Long): Pair<Long, Long> = SummaryCalculator.getMonthRange(anchorMillis)
+        fun computeSummaryUiState(
+            mode: SummaryMode,
+            anchorMillis: Long,
+            meals: List<MealRecord>,
+            waterLogs: List<WaterLog> = emptyList()
+        ): SummaryUiState = SummaryCalculator.computeSummaryUiState(mode, anchorMillis, meals, waterLogs)
     }
 }

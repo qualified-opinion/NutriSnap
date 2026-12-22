@@ -1,7 +1,9 @@
 package com.janreins.nutrisnap
 
 import android.app.Application
+import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.janreins.nutrisnap.data.ai.GeminiMealService
 import com.janreins.nutrisnap.ui.viewmodel.NutriViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -30,12 +32,16 @@ class PinLockTest {
     fun setup() {
         Dispatchers.setMain(testDispatcher)
         app = ApplicationProvider.getApplicationContext<Application>()
-        app.getSharedPreferences("nutrisnap_user_preferences", Application.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
+        val prefs = app.getSharedPreferences("nutrisnap_user_preferences", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
 
-        viewModel = NutriViewModel(app)
+        viewModel = NutriViewModel(
+            repository = FakeNutriDataSource(),
+            aiService = GeminiMealService(),
+            prefs = prefs,
+            filesDir = app.filesDir,
+            currentUserId = "test-uid"
+        )
     }
 
     @After
@@ -53,7 +59,6 @@ class PinLockTest {
     fun `setting valid PIN enables PIN lock`() {
         val success = viewModel.setPin("1234")
         assertTrue(success)
-
         assertTrue(viewModel.isPinEnabled.value)
         assertTrue(viewModel.isUnlocked.value)
     }
@@ -63,7 +68,6 @@ class PinLockTest {
         assertFalse(viewModel.setPin("12"))
         assertFalse(viewModel.setPin("abcd"))
         assertFalse(viewModel.setPin("1234567"))
-
         assertFalse(viewModel.isPinEnabled.value)
     }
 
@@ -73,12 +77,9 @@ class PinLockTest {
         viewModel.lockApp()
 
         assertFalse(viewModel.isUnlocked.value)
-
-        // Wrong PIN
         assertFalse(viewModel.verifyPin("0000"))
         assertFalse(viewModel.isUnlocked.value)
 
-        // Correct PIN
         assertTrue(viewModel.verifyPin("4321"))
         assertTrue(viewModel.isUnlocked.value)
     }
@@ -86,14 +87,9 @@ class PinLockTest {
     @Test
     fun `changing PIN with correct current PIN succeeds`() {
         viewModel.setPin("1111")
-
-        // Wrong current PIN
         assertFalse(viewModel.changePin("9999", "2222"))
-
-        // Correct current PIN
         assertTrue(viewModel.changePin("1111", "2222"))
 
-        // Lock and verify new PIN
         viewModel.lockApp()
         assertFalse(viewModel.verifyPin("1111"))
         assertTrue(viewModel.verifyPin("2222"))
@@ -102,12 +98,9 @@ class PinLockTest {
     @Test
     fun `removing PIN requires correct current PIN`() {
         viewModel.setPin("5555")
-
-        // Wrong current PIN
         assertFalse(viewModel.removePin("0000"))
         assertTrue(viewModel.isPinEnabled.value)
 
-        // Correct current PIN
         assertTrue(viewModel.removePin("5555"))
         assertFalse(viewModel.isPinEnabled.value)
         assertTrue(viewModel.isUnlocked.value)
@@ -118,12 +111,10 @@ class PinLockTest {
         viewModel.setPin("1234")
         assertTrue(viewModel.isUnlocked.value)
 
-        // Backgrounded for 5 seconds -> should remain unlocked
         val fiveSecsAgo = System.currentTimeMillis() - 5_000L
         viewModel.checkBackgroundTimeoutAndLock(fiveSecsAgo)
         assertTrue(viewModel.isUnlocked.value)
 
-        // Backgrounded for 16 seconds -> should lock
         val sixteenSecsAgo = System.currentTimeMillis() - 16_000L
         viewModel.checkBackgroundTimeoutAndLock(sixteenSecsAgo)
         assertFalse(viewModel.isUnlocked.value)

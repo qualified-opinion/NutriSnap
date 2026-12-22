@@ -1,7 +1,7 @@
 package com.janreins.nutrisnap.ui.viewmodel
 
 /**
- * UI State data class consolidating UI flags and ephemeral states for NutriSnap screens.
+ * UI State data class consolidating UI flags, account identity, and ephemeral states for NutriSnap screens.
  */
 data class NutriUiState(
     val isDarkMode: Boolean = false,
@@ -12,7 +12,11 @@ data class NutriUiState(
     val infoMessage: String? = null,
     val reviewState: ReviewMealState? = null,
     val pendingImport: BackupImportPreview? = null,
-    val customApiKey: String? = null,
     val isPinEnabled: Boolean = false,
-    val isUnlocked: Boolean = true
+    val isUnlocked: Boolean = true,
+    val userDisplayName: String = "",
+    val userEmail: String = "",
+    val isCloudSynced: Boolean = false,
+    val isFirebaseConfigured: Boolean = false,
+    val hasCustomApiKey: Boolean = false
 )

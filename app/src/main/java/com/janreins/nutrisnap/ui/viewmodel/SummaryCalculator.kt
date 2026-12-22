@@ -1,7 +1,7 @@
-package com.example.ui.viewmodel
+package com.janreins.nutrisnap.ui.viewmodel
 
-import com.example.data.model.MealRecord
-import com.example.data.model.WaterLog
+import com.janreins.nutrisnap.data.model.MealRecord
+import com.janreins.nutrisnap.data.model.WaterLog
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date

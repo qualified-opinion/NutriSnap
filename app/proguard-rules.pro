@@ -1,25 +1,13 @@
 # NutriSnap ProGuard Rules
 
-# Room Database keeps
--keep class com.janreins.nutrisnap.data.local.** { *; }
--keepclassmembers class * extends androidx.room.RoomDatabase {
-    public <init>();
-}
--dontwarn androidx.room.paging.**
-
-# Data & AI Models (Gemini / JSON Serializers)
+# Firestore & Data Models (preserve field names for reflection serialization)
+-keep class com.janreins.nutrisnap.data.model.** { *; }
 -keep class com.janreins.nutrisnap.data.ai.** { *; }
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
 
-# Moshi rules
--keep class com.squareup.moshi.** { *; }
--keepclassmembers class * {
-    @com.squareup.moshi.Json *;
-}
-
-# OkHttp & Retrofit rules
--keep class okhttp3.** { *; }
--dontwarn okhttp3.**
--dontwarn okio.**
+# Firebase & Google Play Services
+-dontwarn com.google.firebase.**
+-dontwarn com.google.android.gms.**
 
 # Jetpack Compose rules
 -keep class androidx.compose.** { *; }

@@ -1,4 +1,4 @@
-package com.example.data.model
+package com.janreins.nutrisnap.data.model
 
 import androidx.annotation.Keep
 import com.google.firebase.Timestamp
